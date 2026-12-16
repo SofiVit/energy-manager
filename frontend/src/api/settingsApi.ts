@@ -117,10 +117,23 @@ export const settingsApi = {
     );
     return result.user;
   },
-  changePassword(currentPassword: string, newPassword: string): Promise<{ message: string }> {
-    return request<{ message: string }>("/api/auth/password", "PATCH", {
+  async changePassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ message: string }> {
+  const result = await request<{ message: string; token?: string }>(
+    "/api/auth/password",
+    "PATCH",
+    {
       currentPassword,
       newPassword,
-    });
-  },
+    }
+  );
+
+  if (result.token) {
+    sessionStorage.setItem("energy_manager_token", result.token);
+  }
+
+  return { message: result.message };
+},
 };
