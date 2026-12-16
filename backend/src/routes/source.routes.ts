@@ -65,6 +65,14 @@ router.patch('/:id', authenticateToken, async (req: AuthRequest, res: Response) 
   const update = buildUpdate(UPDATE_COLUMNS, s);
   if (!update) throw badRequest('Не передано жодного поля для оновлення');
 
+  // Правила створення мають виконуватися і після часткового оновлення
+  const current = await pool.query(`SELECT ${SELECT_COLUMNS} FROM power_sources WHERE id = $1 AND user_id = $2`, [
+    id,
+    req.user?.id,
+  ]);
+  if (current.rows.length === 0) throw notFound('Джерело живлення не знайдено');
+  createSourceSchema.parse({ ...current.rows[0], ...s });
+
   const result = await pool.query(
     `UPDATE power_sources SET ${update.setClause}
      WHERE id = $${update.values.length + 1} AND user_id = $${update.values.length + 2}

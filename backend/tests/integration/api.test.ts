@@ -126,6 +126,22 @@ describe('API (інтеграційні)', { skip }, () => {
     });
   });
 
+  test('зміна пароля скасовує старий токен', async () => {
+    const u = await register('revoke');
+    const r = await call('PATCH', '/api/auth/password', { currentPassword: PASSWORD, newPassword: 'password456' }, u.token);
+    assert.equal(r.status, 200);
+    assert.equal((await call('GET', '/api/auth/me', undefined, u.token)).status, 401);
+    assert.equal((await call('GET', '/api/auth/me', undefined, r.body.token)).status, 200);
+  });
+
+  test('PATCH джерела не дозволяє нульову ємність станції', async () => {
+    const u = await register('source');
+    const s = await call('POST', '/api/sources', { title: 'S', type: 'station', capacity_wh: 1000, max_output_watts: 1800 }, u.token);
+    assert.equal(s.status, 201);
+    assert.equal((await call('PATCH', `/api/sources/${s.body.id}`, { capacity_wh: 0 }, u.token)).status, 400);
+    assert.equal((await call('PATCH', `/api/sources/${s.body.id}`, { title: 'N' }, u.token)).status, 200);
+  });
+
   describe('devices', () => {
     test('довідники публічні, підтримують lang', async () => {
       const cats = await call('GET', '/api/devices/categories');
