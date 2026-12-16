@@ -37,6 +37,17 @@ const authLimiter = rateLimit({
   message: { message: 'Забагато спроб. Будь ласка, спробуйте пізніше через 15 хвилин.' },
 });
 
+// Підбір поточного пароля з викраденим токеном: 5 невдалих спроб за 15 хвилин на користувача
+const passwordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => (req as AuthRequest).user!.id,
+  message: { message: 'Забагато спроб. Будь ласка, спробуйте пізніше через 15 хвилин.' },
+});
+
 /** Публічні поля користувача — password_hash сюди не потрапляє ніколи. */
 const USER_COLUMNS = `id, name, email, max_power_limit_kw, tariff_type, base_tariff_rate,
   language, currency, outage_group, outage_schedule`;
@@ -169,7 +180,7 @@ router.patch('/settings', authenticateToken, async (req: AuthRequest, res: Respo
 });
 
 // PATCH /api/auth/password
-router.patch('/password', authenticateToken, async (req: AuthRequest, res: Response) => {
+router.patch('/password', authenticateToken, passwordLimiter, async (req: AuthRequest, res: Response) => {
   const { currentPassword, newPassword } = changePasswordSchema.parse(req.body);
 
   const userRes = await pool.query('SELECT password_hash FROM users WHERE id = $1', [req.user?.id]);

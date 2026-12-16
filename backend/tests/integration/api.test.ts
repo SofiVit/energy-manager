@@ -219,6 +219,14 @@ describe('API (інтеграційні)', { skip }, () => {
     assert.equal(r.status, 413);
   });
 
+  test('зміна пароля: після 5 невдалих спроб → 429', async () => {
+    const { token } = await register('limit');
+    const attempt = () =>
+      call('PATCH', '/api/auth/password', { currentPassword: 'wrong-password', newPassword: 'password456' }, token);
+    for (let i = 0; i < 5; i++) assert.equal((await attempt()).status, 400);
+    assert.equal((await attempt()).status, 429);
+  });
+
   describe('dashboard', () => {
     test('summary: порожній користувач', async () => {
       const { token } = await register('d0');
