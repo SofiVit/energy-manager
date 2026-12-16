@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: energy_manager
-      POSTGRES_PASSWORD: energy_manager_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте в .env}
       POSTGRES_DB: energy_manager
     ports:
       - "5432:5432"
@@ -35,10 +35,9 @@ services:
       DB_HOST: postgres
       DB_PORT: 5432
       DB_USER: energy_manager
-      DB_PASSWORD: energy_manager_password
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
       DB_NAME: energy_manager
-      DATABASE_URL: postgresql://energy_manager:energy_manager_password@postgres:5432/energy_manager
-      JWT_SECRET: change_this_to_a_secure_32_char_secret_key_in_prod
+      JWT_SECRET: ${JWT_SECRET:?задайте в .env}
       JWT_EXPIRES_IN: 7d
       APP_TIMEZONE: Europe/Kyiv
       OUTAGE_WARN_BEFORE_MINUTES: 15
