@@ -1,3 +1,4 @@
+
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { Response } from 'express';
@@ -39,6 +40,7 @@ const authLimiter = rateLimit({
 
 /** Публічні поля користувача — password_hash сюди не потрапляє ніколи. */
 const USER_COLUMNS = `id, name, email, max_power_limit_kw, tariff_type, base_tariff_rate,
+  day_tariff, night_tariff, planning_scenario,
   language, currency, outage_group, outage_schedule`;
 
 const SETTINGS_COLUMNS = [
@@ -47,6 +49,9 @@ const SETTINGS_COLUMNS = [
   'max_power_limit_kw',
   'tariff_type',
   'base_tariff_rate',
+  'day_tariff',
+  'night_tariff',
+  'planning_scenario',
   'language',
   'currency',
   'outage_group',
