@@ -126,22 +126,20 @@ router.post('/reset-password', authLimiter, async (req, res: Response) => {
   const { token, newPassword } = resetPasswordSchema.parse(req.body);
   const tokenHash = hashResetToken(token);
 
-  const userRes = await pool.query(
-    'SELECT id FROM users WHERE reset_token_hash = $1 AND reset_token_expires > NOW()',
-    [tokenHash],
-  );
-
-  if (userRes.rows.length === 0) {
-    throw badRequest('Недійсний або прострочений токен відновлення пароля');
-  }
-
   const newHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-  await pool.query(
+
+  // Один UPDATE перевіряє й гасить токен: із двох паралельних запитів спрацює лише один
+  const updated = await pool.query(
     `UPDATE users
      SET password_hash = $1, reset_token_hash = NULL, reset_token_expires = NULL, password_changed_at = NOW(), updated_at = CURRENT_TIMESTAMP
-     WHERE id = $2`,
-    [newHash, userRes.rows[0].id],
+     WHERE reset_token_hash = $2 AND reset_token_expires > NOW()
+     RETURNING id`,
+    [newHash, tokenHash],
   );
+
+  if (updated.rows.length === 0) {
+    throw badRequest('Недійсний або прострочений токен відновлення пароля');
+  }
 
   res.json({ message: 'Пароль успішно відновлено. Тепер ви можете увійти з новим паролем.' });
 });
@@ -182,7 +180,8 @@ router.patch('/password', authenticateToken, async (req: AuthRequest, res: Respo
 
   const newHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
   const updated = await pool.query(
-    `UPDATE users SET password_hash = $1, password_changed_at = NOW(), updated_at = CURRENT_TIMESTAMP
+    `UPDATE users SET password_hash = $1, reset_token_hash = NULL, reset_token_expires = NULL,
+       password_changed_at = NOW(), updated_at = CURRENT_TIMESTAMP
      WHERE id = $2 RETURNING password_changed_at`,
     [newHash, req.user!.id],
   );
