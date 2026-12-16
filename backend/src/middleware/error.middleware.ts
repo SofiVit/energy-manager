@@ -38,6 +38,11 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
     return;
   }
 
+  if (err && typeof err === 'object' && (err as { type?: string }).type === 'entity.too.large') {
+    res.status(413).json({ message: 'Тіло запиту занадто велике' });
+    return;
+  }
+
   if (isPgError(err)) {
     switch (err.code) {
       case '23505': // unique_violation

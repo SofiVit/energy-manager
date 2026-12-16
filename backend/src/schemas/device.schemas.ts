@@ -32,7 +32,9 @@ const durationHours = numeric(
     .max(24, 'Тривалість не може перевищувати 24 години'),
 );
 
-const fk = z.number().int().positive();
+const fk = (error: string) => z.number({ error }).int(error).positive(error);
+const presetId = fk('Ідентифікатор пресета має бути додатним цілим числом');
+const categoryId = fk('Ідентифікатор категорії має бути додатним цілим числом');
 
 /** Перетворює duration_hours у хвилини; avg_duration_minutes має пріоритет, якщо передано обидва. */
 const resolveMinutes = (d: { avg_duration_minutes?: number; duration_hours?: number }): number | undefined =>
@@ -40,8 +42,8 @@ const resolveMinutes = (d: { avg_duration_minutes?: number; duration_hours?: num
 
 export const createDeviceSchema = z
   .object({
-    preset_id: fk.nullable().optional(),
-    category_id: fk.nullable().optional(),
+    preset_id: presetId.nullable().optional(),
+    category_id: categoryId.nullable().optional(),
     title,
     power_watts: powerWatts,
     priority: priority.optional(),
@@ -63,7 +65,7 @@ export const createDeviceSchema = z
 
 export const updateDeviceSchema = z
   .object({
-    category_id: fk.nullable().optional(),
+    category_id: categoryId.nullable().optional(),
     title: title.optional(),
     power_watts: powerWatts.optional(),
     priority: priority.optional(),

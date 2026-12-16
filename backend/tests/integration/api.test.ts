@@ -126,6 +126,22 @@ describe('API (інтеграційні)', { skip }, () => {
     });
   });
 
+  test('зміна пароля скасовує старий токен', async () => {
+    const u = await register('revoke');
+    const r = await call('PATCH', '/api/auth/password', { currentPassword: PASSWORD, newPassword: 'password456' }, u.token);
+    assert.equal(r.status, 200);
+    assert.equal((await call('GET', '/api/auth/me', undefined, u.token)).status, 401);
+    assert.equal((await call('GET', '/api/auth/me', undefined, r.body.token)).status, 200);
+  });
+
+  test('PATCH джерела не дозволяє нульову ємність станції', async () => {
+    const u = await register('source');
+    const s = await call('POST', '/api/sources', { title: 'S', type: 'station', capacity_wh: 1000, max_output_watts: 1800 }, u.token);
+    assert.equal(s.status, 201);
+    assert.equal((await call('PATCH', `/api/sources/${s.body.id}`, { capacity_wh: 0 }, u.token)).status, 400);
+    assert.equal((await call('PATCH', `/api/sources/${s.body.id}`, { title: 'N' }, u.token)).status, 200);
+  });
+
   describe('devices', () => {
     test('довідники публічні, підтримують lang', async () => {
       const cats = await call('GET', '/api/devices/categories');
@@ -180,6 +196,35 @@ describe('API (інтеграційні)', { skip }, () => {
       assert.equal((await call('DELETE', `/api/devices/my/${id}`, undefined, a.token)).status, 200);
       assert.equal((await call('DELETE', `/api/devices/my/${id}`, undefined, a.token)).status, 404);
     });
+  });
+
+  test('токен відновлення одноразовий і скасовується зміною пароля', async () => {
+    const { token } = await register('reset');
+    const forgot = async () =>
+      (await call('POST', '/api/auth/forgot-password', { email: email('reset') })).body.dev_reset_token as string;
+    const reset = (resetToken: string, newPassword: string) =>
+      call('POST', '/api/auth/reset-password', { token: resetToken, newPassword });
+
+    const old = await forgot();
+    await call('PATCH', '/api/auth/password', { currentPassword: PASSWORD, newPassword: 'password456' }, token);
+    assert.equal((await reset(old, 'password789')).status, 400);
+
+    const fresh = await forgot();
+    const both = await Promise.all([reset(fresh, 'parallel001'), reset(fresh, 'parallel002')]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 400]);
+  });
+
+  test('завелике тіло запиту → 413', async () => {
+    const r = await call('POST', '/api/auth/login', { email: 'x'.repeat(200_000) });
+    assert.equal(r.status, 413);
+  });
+
+  test('зміна пароля: після 5 невдалих спроб → 429', async () => {
+    const { token } = await register('limit');
+    const attempt = () =>
+      call('PATCH', '/api/auth/password', { currentPassword: 'wrong-password', newPassword: 'password456' }, token);
+    for (let i = 0; i < 5; i++) assert.equal((await attempt()).status, 400);
+    assert.equal((await attempt()).status, 429);
   });
 
   describe('dashboard', () => {

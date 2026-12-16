@@ -8,7 +8,7 @@ import jwt from 'jsonwebtoken';
 import type { SignOptions } from 'jsonwebtoken';
 import { pool } from '../db';
 import { env } from '../config/env';
-import { authenticateToken } from '../middleware/auth.middleware';
+import { authenticateToken, passwordVersion } from '../middleware/auth.middleware';
 import type { AuthRequest } from '../middleware/auth.middleware';
 import {
   changePasswordSchema,
@@ -38,6 +38,17 @@ const authLimiter = rateLimit({
   message: { message: 'Забагато спроб. Будь ласка, спробуйте пізніше через 15 хвилин.' },
 });
 
+// Підбір поточного пароля з викраденим токеном: 5 невдалих спроб за 15 хвилин на користувача
+const passwordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => (req as AuthRequest).user!.id,
+  message: { message: 'Забагато спроб. Будь ласка, спробуйте пізніше через 15 хвилин.' },
+});
+
 /** Публічні поля користувача — password_hash сюди не потрапляє ніколи. */
 const USER_COLUMNS = `id, name, email, max_power_limit_kw, tariff_type, base_tariff_rate,
   day_tariff, night_tariff, planning_scenario,
@@ -58,8 +69,8 @@ const SETTINGS_COLUMNS = [
   'outage_schedule',
 ] as const;
 
-const signToken = (userId: string): string =>
-  jwt.sign({ userId }, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRES_IN as SignOptions['expiresIn'] });
+const signToken = (userId: string, changedAt: Date | null = null): string =>
+  jwt.sign({ userId, pv: passwordVersion(changedAt) }, env.JWT_SECRET, { expiresIn: env.JWT_EXPIRES_IN as SignOptions['expiresIn'] });
 
 const hashResetToken = (token: string): string =>
   crypto.createHash('sha256').update(token).digest('hex');
@@ -85,14 +96,14 @@ router.post('/register', authLimiter, async (req, res: Response) => {
 router.post('/login', authLimiter, async (req, res: Response) => {
   const { email, password } = loginSchema.parse(req.body);
 
-  const result = await pool.query(`SELECT ${USER_COLUMNS}, password_hash FROM users WHERE email = $1`, [email]);
+  const result = await pool.query(`SELECT ${USER_COLUMNS}, password_hash, password_changed_at FROM users WHERE email = $1`, [email]);
   const row = result.rows[0];
 
   const isValid = await bcrypt.compare(password, row?.password_hash ?? DUMMY_HASH);
   if (!row || !isValid) throw unauthorized('Невірний email або пароль');
 
-  const { password_hash: _omit, ...user } = row;
-  res.json({ message: 'Вхід успішний', user, token: signToken(user.id) });
+  const { password_hash: _omit, password_changed_at, ...user } = row;
+  res.json({ message: 'Вхід успішний', user, token: signToken(user.id, password_changed_at) });
 });
 
 // POST /api/auth/forgot-password — запит на відновлення забутого пароля
@@ -131,22 +142,20 @@ router.post('/reset-password', authLimiter, async (req, res: Response) => {
   const { token, newPassword } = resetPasswordSchema.parse(req.body);
   const tokenHash = hashResetToken(token);
 
-  const userRes = await pool.query(
-    'SELECT id FROM users WHERE reset_token_hash = $1 AND reset_token_expires > NOW()',
-    [tokenHash],
+  const newHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
+
+  // Один UPDATE перевіряє й гасить токен: із двох паралельних запитів спрацює лише один
+  const updated = await pool.query(
+    `UPDATE users
+     SET password_hash = $1, reset_token_hash = NULL, reset_token_expires = NULL, password_changed_at = NOW(), updated_at = CURRENT_TIMESTAMP
+     WHERE reset_token_hash = $2 AND reset_token_expires > NOW()
+     RETURNING id`,
+    [newHash, tokenHash],
   );
 
-  if (userRes.rows.length === 0) {
+  if (updated.rows.length === 0) {
     throw badRequest('Недійсний або прострочений токен відновлення пароля');
   }
-
-  const newHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-  await pool.query(
-    `UPDATE users
-     SET password_hash = $1, reset_token_hash = NULL, reset_token_expires = NULL, updated_at = CURRENT_TIMESTAMP
-     WHERE id = $2`,
-    [newHash, userRes.rows[0].id],
-  );
 
   res.json({ message: 'Пароль успішно відновлено. Тепер ви можете увійти з новим паролем.' });
 });
@@ -176,7 +185,7 @@ router.patch('/settings', authenticateToken, async (req: AuthRequest, res: Respo
 });
 
 // PATCH /api/auth/password
-router.patch('/password', authenticateToken, async (req: AuthRequest, res: Response) => {
+router.patch('/password', authenticateToken, passwordLimiter, async (req: AuthRequest, res: Response) => {
   const { currentPassword, newPassword } = changePasswordSchema.parse(req.body);
 
   const userRes = await pool.query('SELECT password_hash FROM users WHERE id = $1', [req.user?.id]);
@@ -186,12 +195,15 @@ router.patch('/password', authenticateToken, async (req: AuthRequest, res: Respo
   if (!isValid) throw new AppError(400, 'Невірний поточний пароль');
 
   const newHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-  await pool.query('UPDATE users SET password_hash = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2', [
-    newHash,
-    req.user?.id,
-  ]);
+  const updated = await pool.query(
+    `UPDATE users SET password_hash = $1, reset_token_hash = NULL, reset_token_expires = NULL,
+       password_changed_at = NOW(), updated_at = CURRENT_TIMESTAMP
+     WHERE id = $2 RETURNING password_changed_at`,
+    [newHash, req.user!.id],
+  );
 
-  res.json({ message: 'Пароль успішно змінено' });
+  // Новий токен, щоб поточний пристрій не розлогінився; решта токенів стають недійсними
+  res.json({ message: 'Пароль успішно змінено', token: signToken(req.user!.id, updated.rows[0].password_changed_at) });
 });
 
 export default router;
