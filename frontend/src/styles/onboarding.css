@@ -1,0 +1,236 @@
+
+/* GENERAL */
+.onboarding-page,
+.onboarding-page * {
+  box-sizing: border-box;
+}
+
+.onboarding-page {
+  min-height: 100vh;
+  background: #171717;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 30px 16px;
+  color: #ffffff;
+  font-family: "Montserrat", Arial, sans-serif;
+}
+
+/* MAIN CARD */
+.onboarding-card {
+  width: 100%;
+  max-width: 470px;
+  padding: 32px 38px;
+  border-radius: 35px;
+  background: #403b3b;
+  box-shadow: 0 15px 40px rgba(0, 0, 0, 0.2);
+}
+
+/* LOGO */
+.onboarding-icon {
+  width: 45px;
+  height: 45px;
+  margin: 0 auto 15px;
+  border-radius: 50%;
+  background: #ffe000;
+  color: #171717;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* WELCOME TEXT */
+.onboarding-card h1 {
+  margin: 0;
+  text-align: center;
+  font-size: 23px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.onboarding-description {
+  margin: 10px 0 25px;
+  color: #c8c2c2;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* PROGRESS */
+.onboarding-progress {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 25px;
+}
+
+.onboarding-progress span {
+  flex: 1;
+  height: 5px;
+  background: #686262;
+  border-radius: 10px;
+}
+
+.onboarding-progress span.active {
+  background: #3978ff;
+}
+
+/* STEP TITLE */
+.onboarding-step-title {
+  margin-bottom: 22px;
+}
+
+.onboarding-step-title h2 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.onboarding-step-title p {
+  margin: 5px 0 0;
+  color: #aaa6a6;
+  font-size: 11px;
+}
+
+/* FORM */
+.onboarding-card form {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+.onboarding-field {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: #d1cccc;
+  font-size: 12px;
+}
+
+/* INPUTS */
+.onboarding-field input,
+.onboarding-field select {
+  width: 100%;
+  min-width: 0;
+  height: 39px;
+  padding: 0 12px;
+  background: #272727;
+  color: #ffffff;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  font-family: inherit;
+  font-size: 12px;
+  outline: none;
+}
+
+.onboarding-field input::placeholder {
+  color: #999999;
+}
+
+.onboarding-field input:focus,
+.onboarding-field select:focus {
+  border-color: #3978ff;
+}
+
+.onboarding-field select option {
+  background: #272727;
+  color: #ffffff;
+}
+
+/* TWO COLUMNS */
+.onboarding-fields-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+/* BACKUP POWER */
+.onboarding-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #d1cccc;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.onboarding-checkbox input {
+  accent-color: #3978ff;
+}
+
+/* ERROR */
+.onboarding-error {
+  margin: 0;
+  color: #ff9a9a;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* PRIMARY BUTTON */
+.onboarding-primary {
+  min-height: 40px;
+  padding: 10px 18px;
+  border: none;
+  border-radius: 24px;
+  background: #ffe000;
+  color: #171717;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.onboarding-primary:hover {
+  background: #ffea47;
+}
+
+.onboarding-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* BACK BUTTON */
+.onboarding-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboarding-back {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px;
+  background: transparent;
+  color: #ffffff;
+  border: none;
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.onboarding-back:hover {
+  color: #ffe000;
+}
+
+/* RESPONSIVE */
+@media (max-width: 480px) {
+  .onboarding-card {
+    padding: 27px 22px;
+  }
+
+  .onboarding-card h1 {
+    font-size: 20px;
+  }
+
+  .onboarding-fields-row {
+    grid-template-columns: 1fr;
+  }
+
+  .onboarding-actions {
+    flex-wrap: wrap;
+  }
+}

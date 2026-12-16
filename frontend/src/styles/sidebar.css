@@ -1,0 +1,130 @@
+
+.em-sidebar {
+  position: absolute;
+  top: 102px;
+  left: 32px;
+  width: 142px;
+  height: 742px;
+  padding: 40px 0 46px;
+  background: #3670ff;
+  border-radius: 30px;
+  display: flex;
+  flex-direction: column;
+  z-index: 5;
+  box-sizing: border-box;
+  font-family: "Montserrat", Arial, sans-serif;
+}
+
+.em-sidebar-logo {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 2px 12px 0;
+  min-height: 136px;
+  color: white;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-decoration: none;
+}
+
+.em-sidebar-navigation,
+.em-sidebar-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+}
+
+.em-sidebar-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  width: 100%;
+  min-height: 40px;
+  padding: 0;
+  box-sizing: border-box;
+  color: white;
+  font-size: 18px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  background: transparent;
+  transition: color 0.3s ease;
+}
+
+.em-sidebar-link.is-active {
+  color: #78e65d;
+  background: transparent;
+  border-radius: 0;
+}
+
+.em-sidebar-bottom {
+  margin-top: auto;
+}
+
+
+/* ANIMATED ACTIVE INDICATOR */
+
+.em-sidebar-indicator {
+  position: absolute;
+  top: 0;
+  left: 9px;
+  right: 0;
+  z-index: 0;
+  pointer-events: none;
+
+  background: #171717;
+  border-radius: 24px 0 0 24px;
+
+  transition:
+    transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.38s ease,
+    opacity 0.2s ease;
+}
+
+/* TOP CURVED CORNER */
+
+.em-sidebar-indicator::before {
+  content: "";
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  right: 0;
+  top: -24px;
+
+  background: radial-gradient(
+    circle at top left,
+    transparent 23.5px,
+    #171717 24px
+  );
+}
+
+/* BOTTOM CURVED CORNER */
+
+.em-sidebar-indicator::after {
+  content: "";
+  position: absolute;
+  width: 24px;
+  height: 24px;
+  right: 0;
+  bottom: -24px;
+
+  background: radial-gradient(
+    circle at bottom left,
+    transparent 23.5px,
+    #171717 24px
+  );
+}
+
+/* KEEP MENU TEXT ABOVE INDICATOR */
+
+.em-sidebar-logo,
+.em-sidebar-navigation {
+  position: relative;
+  z-index: 1;
+}
+
+.em-sidebar-bottom {
+  z-index: 1;
+}
