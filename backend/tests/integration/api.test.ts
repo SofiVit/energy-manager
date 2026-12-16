@@ -198,6 +198,27 @@ describe('API (інтеграційні)', { skip }, () => {
     });
   });
 
+  test('токен відновлення одноразовий і скасовується зміною пароля', async () => {
+    const { token } = await register('reset');
+    const forgot = async () =>
+      (await call('POST', '/api/auth/forgot-password', { email: email('reset') })).body.dev_reset_token as string;
+    const reset = (resetToken: string, newPassword: string) =>
+      call('POST', '/api/auth/reset-password', { token: resetToken, newPassword });
+
+    const old = await forgot();
+    await call('PATCH', '/api/auth/password', { currentPassword: PASSWORD, newPassword: 'password456' }, token);
+    assert.equal((await reset(old, 'password789')).status, 400);
+
+    const fresh = await forgot();
+    const both = await Promise.all([reset(fresh, 'parallel001'), reset(fresh, 'parallel002')]);
+    assert.deepEqual(both.map((r) => r.status).sort(), [200, 400]);
+  });
+
+  test('завелике тіло запиту → 413', async () => {
+    const r = await call('POST', '/api/auth/login', { email: 'x'.repeat(200_000) });
+    assert.equal(r.status, 413);
+  });
+
   describe('dashboard', () => {
     test('summary: порожній користувач', async () => {
       const { token } = await register('d0');

@@ -32,6 +32,10 @@ const EnvSchema = z
     OUTAGE_WARN_BEFORE_MINUTES: z.coerce.number().int().min(1).max(120).default(15),
     CORS_ORIGIN: z.string().optional(),
   })
+  .refine((data) => data.NODE_ENV !== 'production' || !data.JWT_SECRET.startsWith('change_this'), {
+    message: 'JWT_SECRET містить значення з .env.example, згенеруйте власний секрет',
+    path: ['JWT_SECRET'],
+  })
   .refine(
     (data) => data.NODE_ENV !== 'production' || Boolean(data.CORS_ORIGIN?.trim()),
     {
