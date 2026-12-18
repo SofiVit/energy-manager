@@ -36,8 +36,9 @@ function formatMoney(value: number): string {
 
 function EnergyLineChart({
   labels,
-  values
-}: ChartData) {
+  values,
+  xAxisLabel
+}: ChartData & { xAxisLabel: string }) {
   const left = 54;
   const right = 692;
   const top = 14;
@@ -79,10 +80,19 @@ function EnergyLineChart({
   return (
     <svg
       className="em-analytics-chart-svg"
-      viewBox="0 0 720 188"
+      viewBox="0 -12 720 212"
       role="img"
       aria-label="Estimated energy consumption chart"
     >
+      <text
+        x="12"
+        y="-1"
+        fill="#C6C6C6"
+        fontSize="11"
+      >
+        kWh
+      </text>
+
       {[0, 0.25, 0.5, 0.75, 1].map((step) => {
         const value = scaleMax * step;
         const lineY = y(value);
@@ -151,6 +161,16 @@ function EnergyLineChart({
           </text>
         );
       })}
+
+      <text
+        x={(left + right) / 2}
+        y="197"
+        fill="#C6C6C6"
+        fontSize="11"
+        textAnchor="middle"
+      >
+        {xAxisLabel}
+      </text>
     </svg>
   );
 }
@@ -170,10 +190,19 @@ function CostBarChart({
   return (
     <svg
       className="em-analytics-chart-svg"
-      viewBox="0 0 720 188"
+      viewBox="0 -12 720 212"
       role="img"
       aria-label="Estimated monthly electricity costs"
     >
+      <text
+        x="12"
+        y="-1"
+        fill="#C6C6C6"
+        fontSize="11"
+      >
+        UAH
+      </text>
+
       {[0, 0.25, 0.5, 0.75, 1].map((fraction) => {
         const gridY =
           bottom - fraction * (bottom - top);
@@ -231,6 +260,16 @@ function CostBarChart({
           </g>
         );
       })}
+
+      <text
+        x="377"
+        y="197"
+        fill="#C6C6C6"
+        fontSize="11"
+        textAnchor="middle"
+      >
+        Months
+      </text>
     </svg>
   );
 }
@@ -545,7 +584,7 @@ export default function Analytics() {
     <main className="analytics-page">
       <header className="em-analytics-header">
         <h1>
-          Analytics — Energy Consumption &amp; Cost Analysis
+          Energy Consumption &amp; Cost Analysis
         </h1>
         <p>
           Explore energy consumption estimates, device usage,
@@ -591,6 +630,12 @@ export default function Analytics() {
               <EnergyLineChart
                 labels={chartData.labels}
                 values={chartData.values}
+                xAxisLabel={
+                  period === "day" ? "Time (hours)" :
+                  period === "week" ? "Days of the week" :
+                  period === "month" ? "Days of the month" :
+                  "Months"
+                }
               />
             ) : (
               <div className="em-analytics-empty">

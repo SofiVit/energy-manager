@@ -141,6 +141,7 @@ function OptimizationPreview({
   devices,
   dayTariff,
   nightTariff,
+  tariffType,
   maxGridPowerKw,
   preferences,
   loading,
@@ -151,6 +152,7 @@ function OptimizationPreview({
   devices: UserDevice[];
   dayTariff: number | null;
   nightTariff: number | null;
+  tariffType: TariffMode;
   maxGridPowerKw: number;
   preferences: SettingsData;
   loading: boolean;
@@ -299,10 +301,18 @@ function OptimizationPreview({
           <div className="chart-placeholder">
             <svg
               className="load-chart-svg"
-              viewBox="0 0 740 250"
+              viewBox="0 -12 740 285"
               role="img"
-              aria-label="Simulated original and optimized hourly power load"
+              aria-label={`Original and optimized hourly power load in ${preferences.powerUnit}`}
             >
+              <text
+                x="36"
+                y="0"
+                fill="#C6C6C6"
+                fontSize="11"
+              >
+                {preferences.powerUnit}
+              </text>
               <g className="chart-grid">
                 {Array.from(
                   { length: 8 },
@@ -373,13 +383,23 @@ function OptimizationPreview({
                   </text>
                 ))}
               </g>
+
+              <text
+                x="380"
+                y="264"
+                fill="#C6C6C6"
+                fontSize="11"
+                textAnchor="middle"
+              >
+                Time (hours)
+              </text>
             </svg>
           </div>
         </div>
 
         <div className="card-box supply-card">
           <h2 className="card-heading centered">
-            Energy Consumption by Supply Type
+            Scheduled Energy by Time & Source
           </h2>
 
           <div
@@ -411,11 +431,11 @@ function OptimizationPreview({
             <div className="subcard-box supply-row">
               <span className="supply-label">
                 <span className="dot dot-blue" />
-                Day Tariff (
-                {dayTariff === null
-                  ? "—"
-                  : dayTariff.toFixed(2)}{" "}
-                UAH):
+                {tariffType === "triple"
+                  ? "Daytime (includes peak hours):"
+                  : `Day Tariff (${dayTariff === null
+                      ? "—"
+                      : dayTariff.toFixed(2)} UAH/kWh):`}
               </span>
 
               <strong className="supply-val">
@@ -980,7 +1000,7 @@ export default function Planning() {
           <div className="page-header">
             <div>
               <h1 className="page-title">
-                Energy Planning — Scheduling &amp; Optimization
+                Scheduling &amp; Optimization
               </h1>
 
               <p className="page-subtitle">
@@ -1078,6 +1098,7 @@ export default function Planning() {
                 devices={userDevices}
                 dayTariff={effectiveDayTariff}
                 nightTariff={effectiveNightTariff}
+                tariffType={tariffType}
                 maxGridPowerKw={maxGridPowerKw}
                 preferences={preferences}
                 loading={devicesLoading || sourcesLoading}

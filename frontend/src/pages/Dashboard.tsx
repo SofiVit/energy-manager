@@ -173,7 +173,7 @@ export default function Dashboard() {
         <section className="dashboard-content">
 
           <div className="dashboard-page-title">
-            <h1>Dashboard — Energy Overview</h1>
+            <h1>Energy Overview</h1>
             <p>
               Monitor your energy consumption, track costs,
               manage devices, and discover ways to save.
@@ -188,7 +188,7 @@ export default function Dashboard() {
 
           <div className="statistics">
             <div className="stat-item">
-              <p>Total Consumption</p>
+              <p>Estimated Requested Consumption</p>
               <h2>
                 {loading
                   ? "..."
@@ -246,7 +246,7 @@ export default function Dashboard() {
                 </span>
               </div>
 
-              <div className="bar-chart-container">
+              <div className="bar-chart-container" style={{ position: "relative" }}>
                 {loading ? (
                   <p>Loading consumption data...</p>
                 ) : error ? (
@@ -254,7 +254,9 @@ export default function Dashboard() {
                 ) : data.totalConsumption === 0 ? (
                   <p>No active device consumption yet.</p>
                 ) : (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <>
+                    
+                    <ResponsiveContainer width="100%" height="100%">
                     <BarChart
                       data={data.weeklyData}
                       margin={{
@@ -308,7 +310,8 @@ export default function Dashboard() {
                         maxBarSize={48}
                       />
                     </BarChart>
-                  </ResponsiveContainer>
+                    </ResponsiveContainer>
+                  </>
                 )}
               </div>
             </section>
