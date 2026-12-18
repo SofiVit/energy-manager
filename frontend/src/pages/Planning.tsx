@@ -2,6 +2,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { devicesApi, type UserDevice } from "../api/devicesApi";
 import { planningApi, type PlanningPreferences } from "../api/planningApi";
+import {
+  calculateBackendPlanning,
+  type BackendPlanningInput,
+  type BackendPlanningResult,
+} from "../api/planningCalculationApi";
 import { applyServerProfile, settingsApi } from "../api/settingsApi";
 import {
   generatePlanningSchedule,
@@ -399,7 +404,7 @@ function OptimizationPreview({
 
         <div className="card-box supply-card">
           <h2 className="card-heading centered">
-            Scheduled Energy by Time & Source
+            Scheduled Energy by Time & Source (local estimate)
           </h2>
 
           <div
@@ -765,6 +770,13 @@ export default function Planning() {
   const lastSubmittedRef = useRef("");
   const saveVersionRef = useRef(0);
   const mountedRef = useRef(true);
+  const [backendSnapshot, setBackendSnapshot] = useState<{
+    key: string;
+    response: BackendPlanningResult;
+  } | null>(null);
+  const [backendLoading, setBackendLoading] = useState(false);
+  const [backendError, setBackendError] = useState("");
+
 
   useEffect(() => {
     mountedRef.current = true;
@@ -960,6 +972,101 @@ export default function Planning() {
     ]
   );
 
+  // Only the Optimization tab uses Backend v1 for its load profiles/KPIs.
+  // The Schedule tab and the source breakdown remain local until the
+  // server supports minute-level outages and battery arbitrage.
+  const backendInput = useMemo<BackendPlanningInput>(() => ({
+    strategy:
+      scenario === "cost" ? "cost_minimization" :
+      scenario === "peak" ? "peak_reduction" : "balanced_load",
+    gridLimitKw: maxGridPowerKw,
+    tariffMode: tariffType,
+    ...(parsedBaseRate !== null
+      ? { baseTariffUahPerKwh: parsedBaseRate } : {}),
+    ...(parsedDayTariff !== null
+      ? { dayTariffUahPerKwh: parsedDayTariff } : {}),
+    ...(parsedNightTariff !== null
+      ? { nightTariffUahPerKwh: parsedNightTariff } : {}),
+    daysHorizon: 30,
+    persistSchedule: false,
+  }), [scenario, maxGridPowerKw, tariffType,
+    parsedBaseRate, parsedDayTariff, parsedNightTariff]);
+
+  const backendRequestKey = JSON.stringify({
+    ...backendInput,
+    // Recalculate after devices/outages/sources change too.
+    devices: userDevices,
+    outageHours,
+    sources,
+  });
+
+  useEffect(() => {
+    if (!planningReady || activeTab !== "optimization" ||
+        devicesLoading || sourcesLoading ||
+        devicesError || sourcesError ||
+        !userDevices.some(device => device.is_active)) {
+      return;
+    }
+
+    const controller = new AbortController();
+    setBackendLoading(true);
+    setBackendError("");
+
+    const timer = setTimeout(() => {
+      void calculateBackendPlanning(backendInput, controller.signal)
+        .then(response => {
+          if (controller.signal.aborted) return;
+          const hours = response.schedule?.hourly;
+          if (!response.mathEngineReady || !Array.isArray(hours) ||
+              hours.length !== 24 ||
+              hours.some((point, index) =>
+                point.hour !== index ||
+                !Number.isFinite(point.gridLoadKw) ||
+                !Number.isFinite(point.baselineGridLoadKw))) {
+            throw new Error("Backend returned incomplete hourly profiles.");
+          }
+          setBackendSnapshot({ key: backendRequestKey, response });
+        })
+        .catch(error => {
+          if (controller.signal.aborted) return;
+          setBackendError(error instanceof Error
+            ? error.message : "Unable to calculate with the backend.");
+          setBackendSnapshot(null);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setBackendLoading(false);
+        });
+    }, 350);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [planningReady, activeTab, devicesLoading, sourcesLoading,
+      devicesError, sourcesError, backendRequestKey]);
+
+  const serverResponse = backendSnapshot?.key === backendRequestKey &&
+    activeTab === "optimization" ? backendSnapshot.response : null;
+
+  const serverOptimization: OptimizationMetrics | null = serverResponse
+    ? {
+        beforeLoad: serverResponse.schedule.hourly.map(
+          hour => hour.baselineGridLoadKw),
+        afterLoad: serverResponse.schedule.hourly.map(
+          hour => hour.gridLoadKw),
+        costBefore: serverResponse.optimization.costBeforeUah,
+        costAfter: serverResponse.optimization.costAfterUah,
+        peakBefore: serverResponse.optimization.peakKwBefore,
+        peakAfter: serverResponse.optimization.peakKwAfter,
+        // In Backend v1 a zero savings estimate is not a verified outcome.
+        savings30Days: serverResponse.optimization.reason
+          ? null : serverResponse.optimization.savings30DaysUah,
+        warning: serverResponse.optimization.reason
+          ? `Backend v1 limitation: ${serverResponse.optimization.reason}`
+          : null,
+      }
+    : null;
+
   function toggleOutage(hour: number) {
     setOutageHours(current =>
       current.includes(hour)
@@ -1092,8 +1199,17 @@ export default function Planning() {
 
           {activeTab === "optimization" && (
             <div className="plan-subview is-active">
+              <p role="status" style={{
+                color: "#C6C6C6", fontSize: 12, margin: "0 0 12px 0",
+              }}>
+                {serverOptimization
+                  ? "Load profiles and optimization KPIs: Backend v1. The source breakdown and Schedule tab are local estimates."
+                  : backendLoading
+                    ? "Checking Backend v1; showing local calculations until the response is ready."
+                    : `Load profiles and optimization KPIs: local calculation (fallback).${backendError ? ` Backend: ${backendError}` : ""}`}
+              </p>
               <OptimizationPreview
-                metrics={optimization}
+                metrics={serverOptimization ?? optimization}
                 schedule={schedule}
                 devices={userDevices}
                 dayTariff={effectiveDayTariff}
