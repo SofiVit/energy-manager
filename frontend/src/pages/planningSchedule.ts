@@ -119,17 +119,27 @@ export function generatePlanningSchedule(
   const activeDevices = userDevices
     .filter(device => device.is_active)
     .sort((a, b) => {
-      const modeDifference =
-        modeOrder[a.operating_mode] -
-        modeOrder[b.operating_mode];
+      // Continuous devices have fixed hours and must be planned first.
+      const aContinuous = a.operating_mode === "continuous";
+      const bContinuous = b.operating_mode === "continuous";
 
-      if (modeDifference !== 0) {
-        return modeDifference;
+      if (aContinuous !== bContinuous) {
+        return aContinuous ? -1 : 1;
       }
 
-      return (
+      // For all other devices, importance takes precedence over mode.
+      const priorityDifference =
         priorityOrder[a.priority] -
-        priorityOrder[b.priority]
+        priorityOrder[b.priority];
+
+      if (priorityDifference !== 0) {
+        return priorityDifference;
+      }
+
+      // With equal priority, Scheduled goes before Flexible.
+      return (
+        modeOrder[a.operating_mode] -
+        modeOrder[b.operating_mode]
       );
     });
 

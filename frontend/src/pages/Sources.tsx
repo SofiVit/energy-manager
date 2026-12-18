@@ -449,7 +449,7 @@ export default function Sources() {
                         setSelectedSourceId(null);
                         setSourceSearch("");
                         setForm({ ...emptyForm });
-                      }}>From saved sources</button>
+                      }}>From my sources</button>
                   </div>
                   {createMode === "saved" && (
                     <div className="source-field">

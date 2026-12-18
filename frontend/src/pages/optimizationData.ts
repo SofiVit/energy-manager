@@ -44,7 +44,7 @@ function calculateScheduleCost(
     }
   }
 
-  return round(totalCost);
+  return totalCost;
 }
 
 export function calculateOptimization(
