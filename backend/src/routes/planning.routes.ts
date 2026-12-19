@@ -1,31 +1,50 @@
-import { Router } from 'express';
-import type { NextFunction, Response } from 'express';
-import { authenticateToken, type AuthRequest } from '../middleware/auth.middleware.js';
-import { planningCalculateSchema } from '../schemas/planning.schemas.js';
-import { calculatePlanningForUser } from '../services/planning.service.js';
+import { Router, type Request, type Response } from 'express';
+import { authenticateToken } from '../middleware/auth.middleware';
+import { PlanningCalculateSchema } from '../schemas/planning.schemas';
+import { calculatePlanningForUser } from '../services/planning.service';
 
-const router = Router();
+type AuthRequest = Request & {
+  user?: {
+    userId?: string;
+  };
+};
 
-router.post(
+export const planningRouter = Router();
+
+planningRouter.post(
   '/calculate',
   authenticateToken,
-  async (req: AuthRequest, res: Response, next: NextFunction) => {
+  async (req: AuthRequest, res: Response): Promise<void> => {
     try {
-      const parsed = planningCalculateSchema.safeParse(req.body ?? {});
+      const parsed = PlanningCalculateSchema.safeParse(req.body);
       if (!parsed.success) {
         res.status(400).json({
-          error: 'Invalid planning parameters',
-          details: parsed.error.flatten(),
+          error: 'VALIDATION_ERROR',
+          message: 'Некоректні параметри розрахунку планування',
+          details: parsed.error.issues,
         });
         return;
       }
 
-      const result = await calculatePlanningForUser(req.user!.id, parsed.data);
-      res.json(result);
-    } catch (err) {
-      next(err);
+      const userId = req.user?.userId;
+      if (!userId) {
+        res.status(401).json({
+          error: 'UNAUTHORIZED',
+          message: 'Не вдалося визначити користувача з токена',
+        });
+        return;
+      }
+
+      const result = await calculatePlanningForUser(userId, parsed.data);
+      res.status(200).json(result);
+    } catch (error) {
+      console.error('[POST /api/planning/calculate] error:', error);
+      res.status(500).json({
+        error: 'PLANNING_CALCULATION_FAILED',
+        message: 'Помилка розрахунку планування',
+      });
     }
   },
 );
 
-export default router;
+export default planningRouter;
