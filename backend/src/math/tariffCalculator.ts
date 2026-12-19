@@ -1,47 +1,82 @@
-export type TariffType = 'single' | 'dual' | 'triple';
+export type TariffType = 'single' | 'dual' | 'triple' | 'custom';
 
-interface TariffCalculationInput {
+export interface TariffCalculationInput {
   energyKWh: number;
   tariffType: TariffType;
-  baseRateUah: number; // Базова вартість за 1 кВт·год (наприклад, 4.32 грн)
-  hourOfDay?: number;  // Година доби (0 - 23) для багатозонних тарифів
+  baseRateUah: number;
+  hourOfDay?: number;
+  dayRateUah?: number | null;
+  nightRateUah?: number | null;
+  nightStartHour?: number; // по умолчанию 23
+  nightEndHour?: number;   // по умолчанию 7
+}
+
+export function isNightHour(
+  hourOfDay: number,
+  nightStartHour: number = 23,
+  nightEndHour: number = 7,
+): boolean {
+  const h = ((Math.floor(hourOfDay) % 24) + 24) % 24;
+  const start = ((Math.floor(nightStartHour) % 24) + 24) % 24;
+  const end = ((Math.floor(nightEndHour) % 24) + 24) % 24;
+
+  if (start === end) return false;
+  if (start > end) return h >= start || h < end;
+  return h >= start && h < end;
+}
+
+export function getTariffRateForHour(input: Omit<TariffCalculationInput, 'energyKWh'>): number {
+  const {
+    tariffType,
+    baseRateUah,
+    hourOfDay = 12,
+    dayRateUah,
+    nightRateUah,
+    nightStartHour = 23,
+    nightEndHour = 7,
+  } = input;
+
+  const h = ((Math.floor(hourOfDay) % 24) + 24) % 24;
+  const isNight = isNightHour(h, nightStartHour, nightEndHour);
+
+  if (tariffType === 'custom') {
+    if (isNight && typeof nightRateUah === 'number' && nightRateUah > 0) {
+      return nightRateUah;
+    }
+    if (!isNight && typeof dayRateUah === 'number' && dayRateUah > 0) {
+      return dayRateUah;
+    }
+    return Math.max(0, baseRateUah);
+  }
+
+  if (tariffType === 'dual') {
+    return Math.max(0, baseRateUah) * (isNight ? 0.5 : 1.0);
+  }
+
+  if (tariffType === 'triple') {
+    if (isNight) return Math.max(0, baseRateUah) * 0.4;
+    if ((h >= 8 && h < 11) || (h >= 20 && h < 22)) {
+      return Math.max(0, baseRateUah) * 1.5;
+    }
+    return Math.max(0, baseRateUah) * 1.0;
+  }
+
+  return Math.max(0, baseRateUah);
 }
 
 /**
- * Розрахунок вартості електроенергії з урахуванням тарифних зон
+ * Точная стоимость без раннего округления (для суммирования по интервалам).
+ */
+export function calculateElectricityCostRaw(input: TariffCalculationInput): number {
+  if (input.energyKWh <= 0) return 0;
+  const rate = getTariffRateForHour(input);
+  if (rate <= 0) return 0;
+  return input.energyKWh * rate;
+}
+
+/**
+ * Округлённая до копеек стоимость (сохраняет обратную совместимость).
  */
 export function calculateElectricityCost(input: TariffCalculationInput): number {
-  const { energyKWh, tariffType, baseRateUah, hourOfDay = 12 } = input;
-
-  if (energyKWh <= 0 || baseRateUah <= 0) return 0;
-
-  let coefficient = 1.0;
-
-  if (tariffType === 'dual') {
-    // Двозонний: нічний час з 23:00 до 07:00 — знижка 50% (коефіцієнт 0.5)
-    if (hourOfDay >= 23 || hourOfDay < 7) {
-      coefficient = 0.5;
-    }
-  } else if (tariffType === 'triple') {
-    // Тризонний тариф:
-    // Нічний період (23:00 – 07:00): коефіцієнт 0.4 (знижка 60%)
-    if (hourOfDay >= 23 || hourOfDay < 7) {
-      coefficient = 0.4;
-    } 
-    // Піковий період (08:00–11:00, 20:00–22:00): коефіцієнт 1.5 (націнка 50%)
-    else if (
-      (hourOfDay >= 8 && hourOfDay < 11) || 
-      (hourOfDay >= 20 && hourOfDay < 22)
-    ) {
-      coefficient = 1.5;
-    }
-    // Напівпіковий період: решта годин — коефіцієнт 1.0
-    else {
-      coefficient = 1.0;
-    }
-  }
-  // Для 'single' (звичайний тариф) коефіцієнт залишається 1.0 цілодобово
-
-  const cost = energyKWh * baseRateUah * coefficient;
-  return Number(cost.toFixed(2)); // Округлюємо до копійок
+  return Number(calculateElectricityCostRaw(input).toFixed(2));
 }
