@@ -212,10 +212,14 @@ CREATE TABLE public.users (
     reset_token_hash character varying(255),
     reset_token_expires timestamp with time zone,
     password_changed_at timestamp with time zone,
+    day_tariff numeric(12,4),
+    night_tariff numeric(12,4),
+    planning_scenario character varying(10) DEFAULT 'cost'::character varying NOT NULL,
     CONSTRAINT chk_users_lang CHECK (((language)::text = ANY ((ARRAY['uk'::character varying, 'en'::character varying])::text[]))),
     CONSTRAINT chk_users_limit_pos CHECK ((max_power_limit_kw > (0)::numeric)),
     CONSTRAINT chk_users_outage_array CHECK ((jsonb_typeof(outage_schedule) = 'array'::text)),
-    CONSTRAINT users_tariff_type_check CHECK (((tariff_type)::text = ANY ((ARRAY['single'::character varying, 'dual'::character varying, 'triple'::character varying])::text[])))
+    CONSTRAINT users_planning_scenario_check CHECK (((planning_scenario)::text = ANY ((ARRAY['cost'::character varying, 'peak'::character varying, 'balanced'::character varying])::text[]))),
+    CONSTRAINT users_tariff_type_check CHECK (((tariff_type)::text = ANY ((ARRAY['custom'::character varying, 'single'::character varying, 'dual'::character varying, 'triple'::character varying])::text[])))
 );
 
 
