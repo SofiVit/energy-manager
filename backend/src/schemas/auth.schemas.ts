@@ -1,3 +1,4 @@
+
 import { z } from 'zod';
 import { numeric } from './common';
 import { HOUR_SLOT_RE, TIME_RE } from '../utils/outage';
@@ -26,8 +27,8 @@ const maxPowerLimitKw = numeric(
     .max(99.99, 'Ліміт потужності не може перевищувати 99.99 кВт'),
 );
 
-const tariffType = z.enum(['single', 'dual', 'triple'], {
-  error: 'Тип тарифу має бути single, dual або triple',
+const tariffType = z.enum(['custom', 'single', 'dual', 'triple'], {
+  error: 'Тип тарифу має бути custom, single, dual або triple',
 });
 
 const baseTariffRate = numeric(
@@ -35,6 +36,10 @@ const baseTariffRate = numeric(
     .positive('Тариф має бути більше 0')
     .max(9999.99, 'Тариф занадто великий'),
 );
+
+const planningScenario = z.enum(['cost', 'peak', 'balanced'], {
+  error: 'Некоректний алгоритм оптимізації',
+});
 
 const outageItem = z.union([
   z.string().regex(HOUR_SLOT_RE, 'Година відключення має бути у форматі "HH:00"'),
@@ -71,6 +76,9 @@ export const settingsSchema = z
     max_power_limit_kw: maxPowerLimitKw.optional(),
     tariff_type: tariffType.optional(),
     base_tariff_rate: baseTariffRate.optional(),
+    day_tariff: baseTariffRate.nullable().optional(),
+    night_tariff: baseTariffRate.nullable().optional(),
+    planning_scenario: planningScenario.optional(),
     language: z.enum(['uk', 'en'], { error: 'Мова має бути uk або en' }).optional(),
     currency: z
       .string()
@@ -108,4 +116,4 @@ export const forgotPasswordSchema = z.object({
 export const resetPasswordSchema = z.object({
   token: z.string({ error: 'Токен відновлення є обов’язковим' }).trim().min(1, 'Токен відновлення є обов’язковим'),
   newPassword,
-}); 
+});

@@ -1,0 +1,449 @@
+
+/* =========================================
+   ENERGY MANAGER — ANALYTICS
+   Styles isolated from other pages
+========================================= */
+
+.app-layout > .analytics-page {
+  position: relative;
+  width: calc(100% - 196px);
+  max-width: none;
+  min-height: 100vh;
+  margin: 0 0 0 196px;
+  padding: 110px 46px 45px 0;
+  box-sizing: border-box;
+  color: #ffffff;
+  font-family: "Montserrat", Arial, sans-serif;
+}
+
+/* PAGE HEADER */
+
+.analytics-page .em-analytics-header {
+  margin-bottom: 20px;
+}
+
+.analytics-page .em-analytics-header h1 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 26px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.analytics-page .em-analytics-header p {
+  margin: 8px 0 0;
+  color: #d4d4d4;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* MAIN GRID */
+
+.analytics-page .em-analytics-grid {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 2.15fr)
+    minmax(285px, 1fr);
+  gap: 18px;
+  width: 100%;
+  align-items: stretch;
+}
+
+/* GENERAL CARDS */
+
+.analytics-page .em-analytics-card {
+  min-width: 0;
+  height: 282px;
+  padding: 22px 24px;
+  background: #3f3b3b;
+  border-radius: 24px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.analytics-page .em-analytics-card h2 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 17px;
+  line-height: 1.3;
+  font-weight: 700;
+}
+
+.analytics-page .em-analytics-card p {
+  margin: 5px 0 0;
+  color: #cfcfcf;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* CONSUMPTION HISTORY / ESTIMATE */
+
+.analytics-page .em-history-card {
+  justify-content: space-between;
+}
+
+.analytics-page .em-history-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+/* PERIOD BUTTONS */
+
+.analytics-page .em-period-switch {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  background: #252323;
+  border-radius: 20px;
+  flex-shrink: 0;
+}
+
+.analytics-page .em-period-switch button {
+  min-width: 45px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 16px;
+  background: transparent;
+  color: #d4d4d4;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.2s, color 0.2s;
+}
+
+.analytics-page .em-period-switch button:hover {
+  color: #ffffff;
+}
+
+.analytics-page .em-period-switch button.active {
+  color: #ffffff;
+  background: #2962ff;
+  font-weight: 700;
+}
+
+/* CHARTS */
+
+.analytics-page .em-analytics-chart {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-top: 12px;
+}
+
+.analytics-page .em-analytics-chart-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.analytics-page .em-analytics-grid-line {
+  stroke: rgba(255, 255, 255, 0.12);
+  stroke-width: 1;
+}
+
+.analytics-page .em-analytics-axis-label {
+  fill: #bfbaba;
+  font-size: 10px;
+  font-family: "Montserrat", Arial, sans-serif;
+}
+
+.analytics-page .em-analytics-area {
+  fill: rgba(41, 98, 255, 0.26);
+}
+
+.analytics-page .em-analytics-line {
+  fill: none;
+  stroke: #2962ff;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.analytics-page .em-analytics-point {
+  fill: #2962ff;
+}
+
+.analytics-page .em-analytics-cost-bar {
+  fill: #2962ff;
+}
+
+.analytics-page .em-analytics-cost-bar:hover {
+  fill: #5785ff;
+}
+
+.analytics-page .em-analytics-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 10px;
+  color: #d4d4d4;
+  font-size: 13px;
+  padding: 15px;
+}
+
+.analytics-page .em-analytics-empty small {
+  color: #aaa5a5;
+  font-size: 11px;
+  line-height: 1.5;
+  max-width: 350px;
+}
+
+/* DONUT CARD */
+
+.analytics-page .em-device-card {
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 20px 16px;
+}
+
+.analytics-page .em-center-heading {
+  text-align: center;
+}
+
+.analytics-page .em-center-heading h2 {
+  text-align: center;
+}
+
+.analytics-page .em-center-heading p {
+  text-align: center;
+}
+
+.analytics-page .em-device-donut {
+  width: 145px;
+  height: 145px;
+  min-height: 145px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 10px auto;
+}
+
+.analytics-page .em-device-donut-hole {
+  width: 103px;
+  height: 103px;
+  border-radius: 50%;
+  background: #3f3b3b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.analytics-page .em-device-donut-hole strong {
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.analytics-page .em-device-donut-hole span {
+  color: #d4d4d4;
+  font-size: 10px;
+}
+
+.analytics-page .em-device-legend {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 15px;
+  padding-top: 4px;
+}
+
+.analytics-page .em-device-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 10px;
+  color: #eeeeee;
+}
+
+.analytics-page .em-device-legend-item strong {
+  color: #ffffff;
+  font-size: 10px;
+}
+
+.analytics-page .em-legend-dot {
+  width: 9px;
+  height: 9px;
+  min-width: 9px;
+  border-radius: 50%;
+}
+
+.analytics-page .em-legend-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 110px;
+}
+
+.analytics-page .em-no-devices {
+  text-align: center;
+  color: #cfcfcf;
+}
+
+/* COST CARD */
+
+.analytics-page .em-cost-card {
+  justify-content: space-between;
+}
+
+/* FORECAST CARD */
+
+.analytics-page .em-forecast-card {
+  justify-content: space-between;
+  padding: 18px 20px;
+}
+
+
+.analytics-page .em-forecast-metric {
+  padding: 8px 12px;
+  background: #252323;
+  border-radius: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+
+.analytics-page .em-forecast-metric > span {
+  color: #d4d4d4;
+  font-size: 11px;
+}
+
+.analytics-page .em-forecast-value {
+  color: #ffffff;
+  font-size: 21px;
+  line-height: 1.1;
+  font-weight: 700;
+}
+
+.analytics-page .em-forecast-value small {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.analytics-page .em-progress-track {
+  width: 100%;
+  height: 5px;
+  margin-top: 5px;
+  border-radius: 10px;
+  background: #4a4646;
+  overflow: hidden;
+}
+
+.analytics-page .em-progress-blue {
+  height: 100%;
+  border-radius: inherit;
+  background: #2962ff;
+}
+
+.analytics-page .em-progress-yellow {
+  height: 100%;
+  border-radius: inherit;
+  background: #fad703;
+}
+
+.analytics-page .em-forecast-note {
+  padding: 6px 10px;
+  background: #252323;
+  border-radius: 12px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: #d4d4d4;
+  font-size: 10px;
+}
+
+.analytics-page .em-forecast-note strong {
+  color: #73df58;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* RESPONSIVE */
+
+@media (max-width: 1180px) {
+  .app-layout > .analytics-page {
+    padding-right: 22px;
+  }
+
+  .analytics-page .em-analytics-grid {
+    grid-template-columns:
+      minmax(0, 1.8fr)
+      minmax(245px, 1fr);
+    gap: 14px;
+  }
+
+  .analytics-page .em-analytics-card {
+    padding: 18px;
+  }
+
+  .analytics-page .em-history-header {
+    flex-direction: column;
+    gap: 10px;
+  }
+}
+
+@media (max-width: 900px) {
+  .analytics-page .em-analytics-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .analytics-page .em-analytics-card {
+    height: 300px;
+  }
+
+  .analytics-page .em-device-card {
+    height: 315px;
+  }
+}
+
+@media (max-width: 650px) {
+  .app-layout > .analytics-page {
+    width: calc(100% - 196px);
+    padding-right: 12px;
+  }
+
+  .analytics-page .em-analytics-header h1 {
+    font-size: 21px;
+  }
+
+  .analytics-page .em-period-switch {
+    flex-wrap: wrap;
+  }
+}
+
+
+
+.analytics-page {
+  position: relative;
+  top: 60px;
+}
+
+.analytics-page .em-analytics-grid {
+  width: 95%;
+  max-width: 1150px;
+  margin-left: auto;
+  margin-right: auto;
+}

@@ -1,6 +1,10 @@
 import type { RequestHandler } from 'express';
 
 export const EN: Record<string, string> = {
+    'Тип тарифу має бути custom, single, dual або triple':
+    'Tariff type must be custom, single, dual or triple',
+  'Некоректний алгоритм оптимізації':
+    'Invalid optimization algorithm',
   'Email занадто довгий':
     'Email is too long',
   'Email та пароль є обов’язковими':

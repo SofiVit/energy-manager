@@ -1,0 +1,32 @@
+
+.user-header {
+  position: absolute;
+  top: 30px;
+  right: 55px;
+  z-index: 10;
+
+  display: flex;
+  align-items: center;
+  gap: 12px;
+
+  color: #ffffff;
+  font-family: Poppins, Arial, sans-serif;
+}
+
+.user-header-text {
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  line-height: 1.15;
+}
+
+.user-header-text strong {
+  font-weight: 700;
+}
+
+@media (max-width: 650px) {
+  .user-header {
+    top: 20px;
+    right: 20px;
+  }
+}
