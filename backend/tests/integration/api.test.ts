@@ -156,6 +156,21 @@ describe('API (інтеграційні)', { skip }, () => {
       assert.equal((await call('GET', '/api/devices/presets?lang=xx')).status, 200); // некоректна мова → uk
     });
 
+    test('пріоритети пресетів: критичне = high, відкладане = low', async () => {
+      const presets = await call('GET', '/api/devices/presets?lang=en');
+      const priorityOf = (title: string) =>
+        presets.body.find((p: { title: string }) => p.title === title)?.priority;
+      // холодильник, роутер, морозильна камера, ДБЖ — не можна вимикати першими
+      for (const title of ['Refrigerator (NoFrost)', 'Refrigerator (NoFrost, Inverter)', 'Chest Freezer', 'UPS for PC / Server', 'Security System / Ajax Hub']) {
+        assert.equal(priorityOf(title), 'high', title);
+      }
+      // великі відкладені навантаження
+      for (const title of ['Washing Machine', 'Electric Oven', 'Oil-Filled Radiator Heater']) {
+        assert.equal(priorityOf(title), 'low', title);
+      }
+      assert.equal(priorityOf('Electric Kettle'), 'medium');
+    });
+
     test('CRUD, ізоляція користувачів, валідація', async () => {
       const a = await register('da');
       const b = await register('db');

@@ -265,75 +265,75 @@ COPY public.categories (id, name, icon_name, name_en) FROM stdin;
 --
 
 COPY public.device_presets (id, category_id, title, power_watts, priority, avg_duration_minutes, allow_backup_power, title_en, operating_mode) FROM stdin;
-1	1	Пральна машина	2000	3	90	f	Washing Machine	flexible
-2	1	Бойлер (80л)	1500	3	120	f	Water Heater / Boiler (80L)	flexible
+1	1	Пральна машина	2000	1	90	f	Washing Machine	flexible
+2	1	Бойлер (80л)	1500	1	120	f	Water Heater / Boiler (80L)	flexible
 31	3	Бойлер електричний (80л)	1500	1	180	f	Water Heater / Boiler (80L)	flexible
 3	1	Холодильник (NoFrost)	150	4	1440	t	Refrigerator (NoFrost)	continuous
-8	1	Холодильник (NoFrost, інверторний)	150	1	1440	t	Refrigerator (NoFrost, Inverter)	continuous
-9	1	Морозильна скриня / камера	180	1	1440	t	Chest Freezer	continuous
-10	1	Пральна машина (режим нагріву води)	2000	2	30	f	Washing Machine (Water Heating Mode)	flexible
-13	1	Посудомийна машина	1900	2	120	f	Dishwasher	flexible
-15	1	Варильна поверхня індукційна (1 конфорка)	1800	2	30	f	Induction Cooktop (1 Burner)	flexible
-16	1	Варильна поверхня індукційна (макс. 4 конфорки)	6500	3	45	f	Induction Cooktop (Max 4 Burners)	flexible
-4	2	Електрочайник	2200	2	5	f	Electric Kettle	flexible
-17	2	Електрочайник	2000	2	5	f	Electric Kettle	continuous
-18	2	Мікрохвильова піч	1200	2	10	t	Microwave Oven	continuous
-19	2	Мультиварка / Скороварка	860	2	60	t	Multicooker / Pressure Cooker	flexible
-20	2	Кавомашина автоматична	1450	2	10	t	Automatic Coffee Machine	continuous
-21	2	Тостер	850	3	5	t	Toaster	continuous
-22	2	Блендер стаціонарний	700	3	5	t	Countertop Blender	continuous
-23	2	Блендер занурювальний	400	3	10	t	Immersion Hand Blender	continuous
-24	2	Кухонний комбайн	1000	3	20	t	Food Processor	continuous
-25	2	Електрична м'ясорубка	1500	3	15	f	Electric Meat Grinder	continuous
-26	2	Електрогриль / Притискний ростер	2000	3	20	f	Electric Grill / Contact Toaster	flexible
-27	2	Мультипіч / Аерогриль (Air Fryer)	1500	3	25	f	Air Fryer	flexible
-28	2	Соковижималка	500	3	15	t	Juicer	continuous
-29	2	Сушарка для овочів та фруктів (Дегідратор)	450	3	480	f	Food Dehydrator	flexible
-30	2	Хлібопічка	650	3	180	f	Bread Maker	flexible
+8	1	Холодильник (NoFrost, інверторний)	150	5	1440	t	Refrigerator (NoFrost, Inverter)	continuous
+9	1	Морозильна скриня / камера	180	5	1440	t	Chest Freezer	continuous
+10	1	Пральна машина (режим нагріву води)	2000	3	30	f	Washing Machine (Water Heating Mode)	flexible
+13	1	Посудомийна машина	1900	3	120	f	Dishwasher	flexible
+15	1	Варильна поверхня індукційна (1 конфорка)	1800	3	30	f	Induction Cooktop (1 Burner)	flexible
+16	1	Варильна поверхня індукційна (макс. 4 конфорки)	6500	1	45	f	Induction Cooktop (Max 4 Burners)	flexible
+4	2	Електрочайник	2200	3	5	f	Electric Kettle	flexible
+17	2	Електрочайник	2000	3	5	f	Electric Kettle	continuous
+18	2	Мікрохвильова піч	1200	3	10	t	Microwave Oven	continuous
+19	2	Мультиварка / Скороварка	860	3	60	t	Multicooker / Pressure Cooker	flexible
+20	2	Кавомашина автоматична	1450	3	10	t	Automatic Coffee Machine	continuous
+21	2	Тостер	850	1	5	t	Toaster	continuous
+22	2	Блендер стаціонарний	700	1	5	t	Countertop Blender	continuous
+23	2	Блендер занурювальний	400	1	10	t	Immersion Hand Blender	continuous
+24	2	Кухонний комбайн	1000	1	20	t	Food Processor	continuous
+25	2	Електрична м'ясорубка	1500	1	15	f	Electric Meat Grinder	continuous
+26	2	Електрогриль / Притискний ростер	2000	1	20	f	Electric Grill / Contact Toaster	flexible
+27	2	Мультипіч / Аерогриль (Air Fryer)	1500	1	25	f	Air Fryer	flexible
+28	2	Соковижималка	500	1	15	t	Juicer	continuous
+29	2	Сушарка для овочів та фруктів (Дегідратор)	450	1	480	f	Food Dehydrator	flexible
+30	2	Хлібопічка	650	1	180	f	Bread Maker	flexible
 5	3	Газовий котел (автоматика + насос)	120	5	1440	t	Gas Boiler (Automation + Pump)	continuous
-32	3	Газовий котел (автоматика + насос)	120	1	1440	t	Gas Boiler (Automation + Pump)	continuous
-33	3	Кондиціонер (режим охолодження)	800	2	240	t	Air Conditioner (Cooling Mode)	flexible
-34	3	Кондиціонер (інверторний обігрів)	1000	2	300	t	Air Conditioner (Inverter Heating)	flexible
-35	3	Масляний радіатор / Обігрівач	2000	3	180	f	Oil-Filled Radiator Heater	flexible
-36	3	Конвектор електричний	1500	3	180	f	Electric Convector Heater	flexible
-37	3	Тепловентилятор ("Дуйчик")	2000	3	60	f	Fan Heater	flexible
-38	3	Інфрачервоний обігрівач	1000	3	120	f	Infrared Heater	flexible
-39	3	Ультразвуковий зволожувач повітря	30	2	480	t	Ultrasonic Air Humidifier	continuous
-40	3	Очищувач повітря	45	2	480	t	Air Purifier	continuous
-41	3	Вентилятор підлоговий	45	3	240	t	Standing Pedestal Fan	continuous
+32	3	Газовий котел (автоматика + насос)	120	5	1440	t	Gas Boiler (Automation + Pump)	continuous
+33	3	Кондиціонер (режим охолодження)	800	3	240	t	Air Conditioner (Cooling Mode)	flexible
+34	3	Кондиціонер (інверторний обігрів)	1000	3	300	t	Air Conditioner (Inverter Heating)	flexible
+35	3	Масляний радіатор / Обігрівач	2000	1	180	f	Oil-Filled Radiator Heater	flexible
+36	3	Конвектор електричний	1500	1	180	f	Electric Convector Heater	flexible
+37	3	Тепловентилятор ("Дуйчик")	2000	1	60	f	Fan Heater	flexible
+38	3	Інфрачервоний обігрівач	1000	1	120	f	Infrared Heater	flexible
+39	3	Ультразвуковий зволожувач повітря	30	3	480	t	Ultrasonic Air Humidifier	continuous
+40	3	Очищувач повітря	45	3	480	t	Air Purifier	continuous
+41	3	Вентилятор підлоговий	45	1	240	t	Standing Pedestal Fan	continuous
 6	4	Wi-Fi роутер + ONU термінал	18	5	1440	t	Wi-Fi Router + Optical ONU Terminal	continuous
-42	6	Wi-Fi роутер + ONU оптичний термінал	15	1	1440	t	Wi-Fi Router + Optical ONU Terminal	continuous
-43	6	Світлодіодне освітлення кімнати (LED)	30	1	300	t	Room LED Lighting	continuous
-44	6	Настільна LED-лампа	8	1	240	t	LED Desk Lamp	continuous
-45	6	Світлодіодна стрічка (5 метрів)	36	2	180	t	LED Strip Light (5m)	continuous
+42	6	Wi-Fi роутер + ONU оптичний термінал	15	5	1440	t	Wi-Fi Router + Optical ONU Terminal	continuous
+43	6	Світлодіодне освітлення кімнати (LED)	30	5	300	t	Room LED Lighting	continuous
+44	6	Настільна LED-лампа	8	5	240	t	LED Desk Lamp	continuous
+45	6	Світлодіодна стрічка (5 метрів)	36	3	180	t	LED Strip Light (5m)	continuous
 7	6	Зарядка станції EcoFlow / Bluetti	1000	4	80	f	Power Station Charging (EcoFlow / Bluetti)	flexible
-46	6	Зарядна станція (EcoFlow River / Bluetti)	600	1	90	f	Power Station (EcoFlow River / Bluetti)	flexible
-47	6	Зарядна станція (EcoFlow Delta, швидка зарядка)	1800	1	80	f	Power Station (EcoFlow Delta, Fast Charge)	flexible
-48	6	ДБЖ (UPS) для ПК / сервера	300	1	1440	f	UPS for PC / Server	continuous
-49	6	Система відеоспостереження (Камери + NVR)	40	1	1440	t	CCTV System (Cameras + NVR)	continuous
-50	6	Охоронна система / Ajax Hub	5	1	1440	t	Security System / Ajax Hub	continuous
-51	4	Ноутбук офісний (зарядка/робота)	65	1	480	t	Office Laptop (Charging / Work)	continuous
-52	4	Ноутбук ігровий / 3D-станція	230	1	360	t	Gaming Laptop / 3D Workstation	continuous
-53	4	Стаціонарний ПК (офісний)	150	1	480	t	Desktop PC (Office)	continuous
-54	4	Стаціонарний ПК (ігровий / рендеринг)	550	2	300	t	Desktop PC (Gaming / Rendering)	continuous
-55	4	Монітор 27" LED	30	1	480	t	27" LED Monitor	continuous
-11	1	Пральна машина (режим прання/віджиму)	400	2	60	t	Washing Machine (Wash/Spin Mode)	flexible
-12	1	Сушильна машина для білизни	2200	3	120	f	Clothes Dryer	flexible
-14	1	Електрична духова шафа	2500	3	60	f	Electric Oven	flexible
-56	4	Телевізор 43" Smart TV	75	2	180	t	43" Smart TV	continuous
-57	4	Телевізор 65" QLED / OLED	160	2	180	t	65" QLED / OLED TV	continuous
-58	4	Ігрова консоль (PlayStation 5 / Xbox Series X)	200	3	120	t	Gaming Console (PS5 / Xbox Series X)	continuous
-59	4	Саундбар / Акустична система	60	3	120	t	Soundbar / Speaker System	continuous
-60	4	Лазерний БФП / Принтер	450	3	15	f	Laser MFP / Printer	continuous
-61	4	Зарядний пристрій для смартфона (Fast Charge)	30	1	60	t	Smartphone Fast Charger	continuous
-62	12	Фен для волосся	2000	2	15	f	Hair Dryer	continuous
-63	12	Стайлер / Випрямляч для волосся	65	3	20	t	Hair Styler / Straightener	continuous
-64	12	Тример / Електробритва	10	2	15	t	Trimmer / Electric Shaver	continuous
-65	13	Пилосос підлоговий	1600	2	30	f	Vacuum Cleaner	flexible
-66	13	Робот-пилосос (зарядна база)	40	2	120	t	Robot Vacuum (Charging Dock)	flexible
-67	13	Праска з парогенератором	2400	3	30	f	Steam Generator Iron	flexible
-68	14	Дриль / Перфоратор	850	3	30	f	Drill / Rotary Hammer	flexible
-69	14	Зарядний пристрій для акумуляторного інструменту	90	3	60	t	Cordless Tool Battery Charger	flexible
+46	6	Зарядна станція (EcoFlow River / Bluetti)	600	5	90	f	Power Station (EcoFlow River / Bluetti)	flexible
+47	6	Зарядна станція (EcoFlow Delta, швидка зарядка)	1800	5	80	f	Power Station (EcoFlow Delta, Fast Charge)	flexible
+48	6	ДБЖ (UPS) для ПК / сервера	300	5	1440	f	UPS for PC / Server	continuous
+49	6	Система відеоспостереження (Камери + NVR)	40	5	1440	t	CCTV System (Cameras + NVR)	continuous
+50	6	Охоронна система / Ajax Hub	5	5	1440	t	Security System / Ajax Hub	continuous
+51	4	Ноутбук офісний (зарядка/робота)	65	5	480	t	Office Laptop (Charging / Work)	continuous
+52	4	Ноутбук ігровий / 3D-станція	230	5	360	t	Gaming Laptop / 3D Workstation	continuous
+53	4	Стаціонарний ПК (офісний)	150	5	480	t	Desktop PC (Office)	continuous
+54	4	Стаціонарний ПК (ігровий / рендеринг)	550	3	300	t	Desktop PC (Gaming / Rendering)	continuous
+55	4	Монітор 27" LED	30	5	480	t	27" LED Monitor	continuous
+11	1	Пральна машина (режим прання/віджиму)	400	3	60	t	Washing Machine (Wash/Spin Mode)	flexible
+12	1	Сушильна машина для білизни	2200	1	120	f	Clothes Dryer	flexible
+14	1	Електрична духова шафа	2500	1	60	f	Electric Oven	flexible
+56	4	Телевізор 43" Smart TV	75	3	180	t	43" Smart TV	continuous
+57	4	Телевізор 65" QLED / OLED	160	3	180	t	65" QLED / OLED TV	continuous
+58	4	Ігрова консоль (PlayStation 5 / Xbox Series X)	200	1	120	t	Gaming Console (PS5 / Xbox Series X)	continuous
+59	4	Саундбар / Акустична система	60	1	120	t	Soundbar / Speaker System	continuous
+60	4	Лазерний БФП / Принтер	450	1	15	f	Laser MFP / Printer	continuous
+61	4	Зарядний пристрій для смартфона (Fast Charge)	30	5	60	t	Smartphone Fast Charger	continuous
+62	12	Фен для волосся	2000	3	15	f	Hair Dryer	continuous
+63	12	Стайлер / Випрямляч для волосся	65	1	20	t	Hair Styler / Straightener	continuous
+64	12	Тример / Електробритва	10	3	15	t	Trimmer / Electric Shaver	continuous
+65	13	Пилосос підлоговий	1600	3	30	f	Vacuum Cleaner	flexible
+66	13	Робот-пилосос (зарядна база)	40	3	120	t	Robot Vacuum (Charging Dock)	flexible
+67	13	Праска з парогенератором	2400	1	30	f	Steam Generator Iron	flexible
+68	14	Дриль / Перфоратор	850	1	30	f	Drill / Rotary Hammer	flexible
+69	14	Зарядний пристрій для акумуляторного інструменту	90	1	60	t	Cordless Tool Battery Charger	flexible
 \.
 
 
