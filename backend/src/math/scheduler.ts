@@ -112,7 +112,7 @@ export function generateSmartSchedule(
 
   const sortedTasks = [...tasks]
     .filter((t) => t.powerWatts > 0 && t.durationMinutes > 0)
-    .sort((a, b) => a.priority - b.priority || b.powerWatts - a.powerWatts);
+    .sort((a, b) => b.priority - a.priority || b.powerWatts - a.powerWatts);
 
   const addSlot = (
     taskId: string,
@@ -124,7 +124,7 @@ export function generateSmartSchedule(
   ) => {
     const out = deviceMap.get(taskId)!;
     const existing = out.slots.find(
-      (s) =>
+      (s: DeviceSlot) =>
         s.hour === hour &&
         s.powerSourceType === powerSourceType &&
         s.sourceId === sourceId,
