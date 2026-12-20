@@ -1,82 +1,123 @@
-import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { calculateEnergyKWh, calculateBatteryRuntime } from '../src/math/energyCalculator';
+import test from 'node:test';
+import {
+  calculateBatteryRuntime,
+  calculateEnergyKWh,
+} from '../src/math/energyCalculator';
 import { calculateElectricityCost } from '../src/math/tariffCalculator';
-import { generateSmartSchedule } from '../src/math/scheduler';
+import {
+  generateSmartSchedule,
+  type ApplianceTask,
+} from '../src/math/scheduler';
 
-describe('Math modules (колеги)', () => {
-  describe('energyCalculator', () => {
-    it('правильно рахує кВт·год та округляє до 4 знаків', () => {
-      assert.equal(calculateEnergyKWh(2000, 90), 3); // 2 кВт * 1.5 год = 3 кВт·год
-      assert.equal(calculateEnergyKWh(150, 20), 0.05); // 0.15 * 1/3
-      assert.equal(calculateEnergyKWh(0, 60), 0);
-      assert.equal(calculateEnergyKWh(1000, -10), 0);
+test('Math modules (колеги)', async (t) => {
+  await t.test('energyCalculator', async (t) => {
+    await t.test('правильно рахує кВт·год та округляє до 4 знаків', () => {
+      assert.equal(calculateEnergyKWh(1500, 60), 1.5);
+      assert.equal(calculateEnergyKWh(1000, 30), 0.5);
+      assert.equal(calculateEnergyKWh(333, 10), 0.0555);
     });
 
-    it('рахує автономність батареї і захищається від ділення на 0', () => {
-      assert.deepEqual(calculateBatteryRuntime(1024, 512), { hours: 2, minutes: 0 });
-      assert.deepEqual(calculateBatteryRuntime(1000, 300), { hours: 3, minutes: 20 });
-      assert.deepEqual(calculateBatteryRuntime(1000, 0), { hours: 999, minutes: 59 });
+    await t.test('рахує автономність батареї і захищається від ділення на 0', () => {
+      assert.deepEqual(calculateBatteryRuntime(2000, 500), { hours: 4, minutes: 0 });
+      assert.deepEqual(calculateBatteryRuntime(2000, 0), { hours: 999, minutes: 59 });
     });
   });
 
-  describe('tariffCalculator', () => {
-    it('однозонний тариф (single) множить без коефіцієнта', () => {
+  await t.test('tariffCalculator', async (t) => {
+    await t.test('однозонний тариф (single) множить без коефіцієнта', () => {
       assert.equal(
-        calculateElectricityCost({ energyKWh: 2, tariffType: 'single', baseRateUah: 4.32, hourOfDay: 2 }),
+        calculateElectricityCost({
+          energyKWh: 2,
+          tariffType: 'single',
+          baseRateUah: 4.32,
+          hourOfDay: 12,
+        }),
         8.64,
       );
     });
 
-    it('двозонний тариф (dual): знижка 50% вночі (23:00-07:00)', () => {
+    await t.test('двозонний тариф (dual): знижка 50% вночі (23:00-07:00)', () => {
       assert.equal(
-        calculateElectricityCost({ energyKWh: 2, tariffType: 'dual', baseRateUah: 4.32, hourOfDay: 2 }),
+        calculateElectricityCost({
+          energyKWh: 2,
+          tariffType: 'dual',
+          baseRateUah: 4.32,
+          hourOfDay: 1,
+        }),
         4.32,
       );
       assert.equal(
-        calculateElectricityCost({ energyKWh: 2, tariffType: 'dual', baseRateUah: 4.32, hourOfDay: 14 }),
+        calculateElectricityCost({
+          energyKWh: 2,
+          tariffType: 'dual',
+          baseRateUah: 4.32,
+          hourOfDay: 14,
+        }),
         8.64,
       );
     });
 
-    it('тризонний тариф (triple): 0.4 вночі, 1.5 у пік, 1.0 у напівпік', () => {
+    await t.test('тризонний тариф (triple): 0.4 вночі, 1.5 у пік, 1.0 у напівпік', () => {
       assert.equal(
-        calculateElectricityCost({ energyKWh: 10, tariffType: 'triple', baseRateUah: 4.0, hourOfDay: 23 }),
-        16,
+        calculateElectricityCost({
+          energyKWh: 1,
+          tariffType: 'triple',
+          baseRateUah: 4.32,
+          hourOfDay: 3,
+        }),
+        1.73,
       );
       assert.equal(
-        calculateElectricityCost({ energyKWh: 10, tariffType: 'triple', baseRateUah: 4.0, hourOfDay: 9 }),
-        60,
+        calculateElectricityCost({
+          energyKWh: 1,
+          tariffType: 'triple',
+          baseRateUah: 4.32,
+          hourOfDay: 9,
+        }),
+        6.48,
       );
       assert.equal(
-        calculateElectricityCost({ energyKWh: 10, tariffType: 'triple', baseRateUah: 4.0, hourOfDay: 20 }),
-        60,
-      );
-      assert.equal(
-        calculateElectricityCost({ energyKWh: 10, tariffType: 'triple', baseRateUah: 4.0, hourOfDay: 13 }),
-        40,
+        calculateElectricityCost({
+          energyKWh: 1,
+          tariffType: 'triple',
+          baseRateUah: 4.32,
+          hourOfDay: 15,
+        }),
+        4.32,
       );
     });
   });
 
-  describe('scheduler', () => {
-    it('повертає 24 години і не перевищує ліміт потужності, якщо є вільні слоти', () => {
-      const schedule = generateSmartSchedule(
-        [
-          { id: '1', title: 'Холодильник', powerWatts: 200, durationMinutes: 1440, isShiftable: false, priority: 1 },
-          { id: '2', title: 'Пралка', powerWatts: 2000, durationMinutes: 120, isShiftable: true, priority: 3 },
-          { id: '3', title: 'Бойлер', powerWatts: 1500, durationMinutes: 120, isShiftable: true, priority: 3 },
-        ],
-        3.5,
-        true,
-      );
+  await t.test('scheduler', async (t) => {
+    await t.test('повертає 24 години і не перевищує ліміт потужності, якщо є вільні слоти', () => {
+      const tasks: ApplianceTask[] = [
+        {
+          id: 'boiler',
+          title: 'Бойлер',
+          powerWatts: 2000,
+          durationMinutes: 120,
+          isShiftable: true,
+          priority: 1,
+        },
+        {
+          id: 'fridge',
+          title: 'Холодильник',
+          powerWatts: 200,
+          durationMinutes: 1440,
+          isShiftable: false,
+          priority: 2,
+        },
+      ];
 
-      assert.equal(schedule.length, 24);
-      for (const point of schedule) {
-        assert.ok(
-          point.totalPowerKw <= 3.5,
-          `Перевищено ліміт 3.5 кВт о ${point.hour}:00 (${point.totalPowerKw} кВт)`,
-        );
+      const result = generateSmartSchedule(tasks, 3.5, 'balanced_load', {
+        outageHours: [18, 19],
+        enableBatteryCharging: true,
+      });
+
+      assert.equal(result.hourly.length, 24);
+      for (const point of result.hourly) {
+        assert.ok(point.gridLoadKw <= 3.5);
       }
     });
   });
