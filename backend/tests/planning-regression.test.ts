@@ -5,6 +5,7 @@ import {
   createBatteryStates,
   dischargeBatteriesForDeviceSlot,
 } from '../src/math/energyCalculator';
+import { generateBaselineSchedule } from '../src/math/baseline';
 import { generateSmartSchedule, type ApplianceTask } from '../src/math/scheduler';
 
 test('3.1: 400W heater cannot run from 300W / 1500Wh battery', () => {
@@ -118,4 +119,49 @@ test('7: chargeBatteriesFromGrid respects efficiency and zero grid during outage
   const lowPower = chargeBatteriesFromGrid(batteries, 0.3, 4.32, 0.9);
   assert.equal(lowPower.totalChargeWh, 270);
   assert.equal(batteries[0]!.remainingWh, 1020);
+});
+
+test('baseline vs strategies: no tariff optimization and strategy comparison', () => {
+  const tasks: ApplianceTask[] = [
+    {
+      id: 'boiler',
+      title: 'Boiler',
+      powerWatts: 1500,
+      durationMinutes: 180,
+      operatingMode: 'scheduled',
+      allowBackupPower: false,
+      priority: 1,
+    },
+    {
+      id: 'washer',
+      title: 'Washer',
+      powerWatts: 1200,
+      durationMinutes: 120,
+      operatingMode: 'flexible',
+      allowBackupPower: false,
+      priority: 2,
+    },
+  ];
+
+  const opts = {
+    outageHours: [2, 3],
+    tariffType: 'custom' as const,
+    baseRateUah: 4.32,
+    dayRateUah: 5.5,
+    nightRateUah: 2.16,
+    enableBatteryCharging: false,
+  };
+
+  const baseline = generateBaselineSchedule(tasks, 3.5, opts);
+  const costMin = generateSmartSchedule(tasks, 3.5, 'cost_minimization', opts, true);
+  const peakRed = generateSmartSchedule(tasks, 3.5, 'peak_reduction', opts, true);
+  const balanced = generateSmartSchedule(tasks, 3.5, 'balanced_load', opts, true);
+
+  assert.equal(baseline.unmetMinutes, 0);
+  assert.ok(costMin.totalCostRawUah <= baseline.totalCostRawUah);
+
+  const peakBaseline = Math.max(...baseline.hourly.map((h) => h.gridLoadKw));
+  const peakReduced = Math.max(...peakRed.hourly.map((h) => h.gridLoadKw));
+  assert.ok(peakReduced <= peakBaseline);
+  assert.ok(balanced.hourly.length === 24);
 });

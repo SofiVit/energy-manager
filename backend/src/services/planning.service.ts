@@ -6,9 +6,11 @@ import {
   generateSmartSchedule,
   type ApplianceTask,
   type BatterySourceInput,
+  type HourlyLoadPoint,
   type PlanningStrategy,
   type TariffType,
 } from '../math';
+import { generateBaselineSchedule } from '../math/baseline';
 import type { PlanningCalculateInput } from '../schemas/planning.schemas';
 
 export interface DeviceSlotDto {
@@ -242,22 +244,16 @@ export async function calculatePlanningForUser(
     };
   });
 
-  const baselineResult = generateSmartSchedule(
-    tasks,
-    gridLimitKw,
-    'cost_minimization',
-    {
-      outageHours,
-      batteries: baselineBatteries,
-      tariffType: mathTariffType,
-      baseRateUah,
-      dayRateUah: dayTariffUah,
-      nightRateUah: nightTariffUah,
-      chargeEfficiency,
-      enableBatteryCharging: false,
-    },
-    true,
-  );
+  const baselineResult = generateBaselineSchedule(tasks, gridLimitKw, {
+    outageHours,
+    batteries: baselineBatteries,
+    tariffType: mathTariffType,
+    baseRateUah,
+    dayRateUah: dayTariffUah,
+    nightRateUah: nightTariffUah,
+    chargeEfficiency,
+    enableBatteryCharging: false,
+  });
 
   const optimizedResult = generateSmartSchedule(
     tasks,
@@ -366,7 +362,10 @@ export async function calculatePlanningForUser(
   const effectiveCostBeforeUah = Number(effectiveCostBeforeRawUah.toFixed(2));
   const effectiveCostAfterUah = Number(effectiveCostAfterRawUah.toFixed(2));
 
-  const peakKwBefore = Math.max(0, ...baselineResult.hourly.map((h) => h.gridLoadKw));
+  const peakKwBefore = Math.max(
+    0,
+    ...baselineResult.hourly.map((h: HourlyLoadPoint) => h.gridLoadKw),
+  );
   const peakKwAfter = Math.max(0, ...hourly.map((h) => h.gridLoadKw));
 
   const horizonDays = input.daysHorizon ?? 30;
