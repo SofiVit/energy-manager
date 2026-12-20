@@ -442,7 +442,7 @@ export function generateSmartSchedule(
     };
   });
 
-  const totalCostRawUah = Number((gridCostRawUah + chargingCostRawUah).toFixed(4));
+  const totalCostRawUah = Number(gridCostRawUah.toFixed(4));
   const devices = Array.from(deviceMap.values());
   const unmetMinutes = devices.reduce((sum, d) => sum + d.unmetMinutes, 0);
 
