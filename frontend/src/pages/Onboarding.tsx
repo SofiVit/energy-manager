@@ -6,6 +6,7 @@ import { Zap, ArrowLeft } from "lucide-react";
 import {
   devicesApi,
   type Category,
+  type DevicePreset,
   type OperatingMode,
   type Priority,
 } from "../api/devicesApi";
@@ -18,11 +19,20 @@ import {
 import { markOnboardingComplete } from "../api/authApi";
 import "../styles/onboarding.css";
 
+type DeviceChoice = "catalog" | "custom";
+
 export default function Onboarding() {
   const navigate = useNavigate();
 
   const [step, setStep] = useState(1);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [presets, setPresets] = useState<DevicePreset[]>([]);
+  const [presetsLoading, setPresetsLoading] = useState(true);
+  const [presetsError, setPresetsError] = useState("");
+  const [deviceChoice, setDeviceChoice] = useState<DeviceChoice>("catalog");
+  const [presetSearch, setPresetSearch] = useState("");
+  const [selectedPresetId, setSelectedPresetId] = useState<number | null>(null);
+  const [showPresetSuggestions, setShowPresetSuggestions] = useState(true);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -65,10 +75,76 @@ export default function Onboarding() {
       .finally(() => setLoading(false));
   }, []);
 
+  // The same catalog is used by the Devices page and the initial setup.
+  useEffect(() => {
+    let active = true;
+    void devicesApi.getPresets()
+      .then(items => {
+        if (active) setPresets(items);
+      })
+      .catch(err => {
+        if (active) {
+          setPresetsError(err instanceof Error
+            ? err.message : "Unable to load device catalog.");
+        }
+      })
+      .finally(() => {
+        if (active) setPresetsLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  function choosePreset(preset: DevicePreset) {
+    setSelectedPresetId(preset.id);
+    setPresetSearch(preset.title);
+    setShowPresetSuggestions(false);
+    setDevice({
+      title: preset.title,
+      category_id: String(preset.category_id),
+      power_watts: String(preset.power_watts),
+      hours: String(preset.avg_duration_minutes / 60),
+      priority: preset.priority,
+      operating_mode: preset.operating_mode,
+      allow_backup_power: preset.allow_backup_power,
+    });
+    setError("");
+  }
+
+  function switchDeviceChoice(choice: DeviceChoice) {
+    if (choice === deviceChoice) return;
+    setDeviceChoice(choice);
+    setSelectedPresetId(null);
+    setShowPresetSuggestions(choice === "catalog");
+    setError("");
+    setDevice({
+      title: choice === "custom" ? presetSearch.trim() : "",
+      category_id: String(categories[0]?.id ?? ""),
+      power_watts: "",
+      hours: "2",
+      priority: "low",
+      operating_mode: "scheduled",
+      allow_backup_power: false,
+    });
+    if (choice === "catalog") setPresetSearch("");
+  }
+
+  const filteredPresets = presets
+    .filter(preset => {
+      const query = presetSearch.trim().toLocaleLowerCase();
+      return !query ||
+        preset.title.toLocaleLowerCase().includes(query) ||
+        preset.category_name.toLocaleLowerCase().includes(query);
+    });
+
   // STEP 1: VALIDATE DEVICE
   function nextStep(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
+
+    if (deviceChoice === "catalog" && selectedPresetId === null) {
+      setError("Choose a device from the catalog or select Custom device.");
+      return;
+    }
 
     const power = Number(device.power_watts);
     const hours = Number(device.hours);
@@ -79,7 +155,7 @@ export default function Onboarding() {
       !categories.some(item => item.id === categoryId) ||
       !Number.isInteger(power) ||
       power < 1 ||
-      power > 2147483647 ||
+      power > 100000 ||
       !Number.isFinite(hours) ||
       hours <= 0 ||
       hours > 24 ||
@@ -135,6 +211,9 @@ export default function Onboarding() {
       // Avoid creating the same device twice when saving the source fails.
       if (!deviceSaved.current) {
         await devicesApi.addDevice({
+          ...(deviceChoice === "catalog" && selectedPresetId !== null
+            ? { preset_id: selectedPresetId }
+            : {}),
           title: device.title.trim(),
           category_id: Number(device.category_id),
           power_watts: Number(device.power_watts),
@@ -202,6 +281,82 @@ export default function Onboarding() {
               <h2>Add your first device</h2>
               <p>Step 1 of 2</p>
             </div>
+
+            <div className="onboarding-device-choice" role="group" aria-label="Device selection method">
+              <button
+                type="button"
+                className={deviceChoice === "catalog" ? "is-selected" : ""}
+                aria-pressed={deviceChoice === "catalog"}
+                onClick={() => switchDeviceChoice("catalog")}
+              >
+                From catalog
+              </button>
+              <button
+                type="button"
+                className={deviceChoice === "custom" ? "is-selected" : ""}
+                aria-pressed={deviceChoice === "custom"}
+                onClick={() => switchDeviceChoice("custom")}
+              >
+                Custom device
+              </button>
+            </div>
+
+            {deviceChoice === "catalog" && (
+              <div className="onboarding-catalog-search">
+                <label className="onboarding-field">
+                  Search suggested devices
+                  <input
+                    type="search"
+                    autoComplete="off"
+                    placeholder="e.g. washing machine"
+                    value={presetSearch}
+                    onFocus={() => setShowPresetSuggestions(true)}
+                    onChange={event => {
+                      setPresetSearch(event.target.value);
+                      setSelectedPresetId(null);
+                      setShowPresetSuggestions(true);
+                      setDevice(current => ({
+                        ...current,
+                        title: "",
+                        power_watts: "",
+                      }));
+                    }}
+                  />
+                </label>
+                {presetsLoading && (
+                  <p className="onboarding-catalog-note">Loading device catalog...</p>
+                )}
+                {presetsError && (
+                  <p className="onboarding-error" role="alert">
+                    Catalog unavailable: {presetsError}. You can still add a Custom device.
+                  </p>
+                )}
+                {!presetsLoading && !presetsError && showPresetSuggestions && (
+                  <div className="onboarding-preset-list" aria-label="Suggested devices">
+                    {filteredPresets.map(preset => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="onboarding-preset-option"
+                        onClick={() => choosePreset(preset)}
+                      >
+                        {preset.title} — {preset.power_watts} W ({preset.category_name})
+                      </button>
+                    ))}
+                    {filteredPresets.length === 0 && (
+                      <p className="onboarding-catalog-note">
+                        No matches. Select Custom device to add your own.
+                      </p>
+                    )}
+                  </div>
+                )}
+                {selectedPresetId !== null && (
+                  <p className="onboarding-catalog-note">
+                    Preset selected. You can adjust the fields below.
+                  </p>
+                )}
+              </div>
+            )}
 
             <label className="onboarding-field">
               Device name
@@ -350,7 +505,7 @@ export default function Onboarding() {
             <button
               className="onboarding-primary"
               type="submit"
-              disabled={loading || categories.length === 0}
+              disabled={loading || categories.length === 0 || saving}
             >
               Continue to Power Source
             </button>
