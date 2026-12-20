@@ -15,11 +15,28 @@ export interface BatteryRuntimeState {
   capacityWh: number;
   maxOutputWatts: number;
   chargeTimeMinutes: number | null;
+  initialWh: number;
   remainingWh: number;
   chargedFromGridWh: number;
   dischargedWh: number;
+  chargingCostRawUah: number;
   chargingCostUah: number;
   assumedInitialCharge: boolean;
+}
+
+export interface BatteryDischargeRequest {
+  devicePowerWatts: number;
+  durationMinutes: number;
+  allowBackupPower: boolean;
+}
+
+export interface BatteryDischargeResult {
+  suppliedMinutes: number;
+  unmetMinutes: number;
+  suppliedWh: number;
+  unmetWh: number;
+  allocations: Array<{ sourceId: string; wh: number; watts: number }>;
+  reason?: 'BACKUP_DISABLED' | 'INSUFFICIENT_OUTPUT_POWER' | 'INSUFFICIENT_BATTERY';
 }
 
 export function calculateEnergyKWh(powerWatts: number, durationMinutes: number): number {
@@ -62,13 +79,124 @@ export function createBatteryStates(
       capacityWh: src.capacityWh,
       maxOutputWatts: src.maxOutputWatts,
       chargeTimeMinutes: src.chargeTimeMinutes,
+      initialWh: remainingWh,
       remainingWh,
       chargedFromGridWh: 0,
       dischargedWh: 0,
+      chargingCostRawUah: 0,
       chargingCostUah: 0,
       assumedInitialCharge: !hasExplicitCharge,
     };
   });
+}
+
+export function canBatterySupplyDevicePower(
+  battery: Pick<BatteryRuntimeState, 'maxOutputWatts' | 'remainingWh'>,
+  devicePowerWatts: number,
+  alreadyUsedWattsInSlot: number = 0,
+): boolean {
+  if (devicePowerWatts <= 0 || battery.remainingWh <= 0) return false;
+  if (battery.maxOutputWatts <= 0) return false;
+  return alreadyUsedWattsInSlot + devicePowerWatts <= battery.maxOutputWatts + 1e-6;
+}
+
+export function dischargeBatteriesForDeviceSlot(
+  batteries: BatteryRuntimeState[],
+  usedWattsByBatteryId: Map<string, number>,
+  req: BatteryDischargeRequest,
+): BatteryDischargeResult {
+  const fullWh = Number(
+    ((Math.max(0, req.devicePowerWatts) * Math.max(0, req.durationMinutes)) / 60).toFixed(4),
+  );
+
+  if (!req.allowBackupPower) {
+    return {
+      suppliedMinutes: 0,
+      unmetMinutes: req.durationMinutes,
+      suppliedWh: 0,
+      unmetWh: fullWh,
+      allocations: [],
+      reason: 'BACKUP_DISABLED',
+    };
+  }
+
+  if (req.devicePowerWatts <= 0 || req.durationMinutes <= 0) {
+    return {
+      suppliedMinutes: 0,
+      unmetMinutes: 0,
+      suppliedWh: 0,
+      unmetWh: 0,
+      allocations: [],
+    };
+  }
+
+  const eligible = batteries.filter((bat) => {
+    const usedWatts = usedWattsByBatteryId.get(bat.id) ?? 0;
+    return canBatterySupplyDevicePower(bat, req.devicePowerWatts, usedWatts);
+  });
+
+  if (eligible.length === 0) {
+    return {
+      suppliedMinutes: 0,
+      unmetMinutes: req.durationMinutes,
+      suppliedWh: 0,
+      unmetWh: fullWh,
+      allocations: [],
+      reason: 'INSUFFICIENT_OUTPUT_POWER',
+    };
+  }
+
+  const totalEligibleWh = eligible.reduce((sum, b) => sum + Math.max(0, b.remainingWh), 0);
+  const maxAffordableMinutes = Math.min(
+    req.durationMinutes,
+    Math.floor((totalEligibleWh * 60) / req.devicePowerWatts + 1e-6),
+  );
+
+  if (maxAffordableMinutes <= 0) {
+    return {
+      suppliedMinutes: 0,
+      unmetMinutes: req.durationMinutes,
+      suppliedWh: 0,
+      unmetWh: fullWh,
+      allocations: [],
+      reason: 'INSUFFICIENT_BATTERY',
+    };
+  }
+
+  let remainingWhToSupply = (req.devicePowerWatts * maxAffordableMinutes) / 60;
+  const allocations: Array<{ sourceId: string; wh: number; watts: number }> = [];
+
+  for (const bat of eligible) {
+    if (remainingWhToSupply <= 1e-6) break;
+    const takeWh = Math.min(bat.remainingWh, remainingWhToSupply);
+    if (takeWh <= 0) continue;
+
+    bat.remainingWh = Number((bat.remainingWh - takeWh).toFixed(2));
+    bat.dischargedWh = Number((bat.dischargedWh + takeWh).toFixed(2));
+    remainingWhToSupply = Number((remainingWhToSupply - takeWh).toFixed(4));
+
+    const prevWatts = usedWattsByBatteryId.get(bat.id) ?? 0;
+    usedWattsByBatteryId.set(bat.id, Number((prevWatts + req.devicePowerWatts).toFixed(2)));
+
+    allocations.push({
+      sourceId: bat.id,
+      wh: Number(takeWh.toFixed(2)),
+      watts: req.devicePowerWatts,
+    });
+  }
+
+  const suppliedWh = Number(((req.devicePowerWatts * maxAffordableMinutes) / 60).toFixed(2));
+  const unmetMinutes = req.durationMinutes - maxAffordableMinutes;
+  const unmetWh = Number((fullWh - suppliedWh).toFixed(2));
+
+  return {
+    suppliedMinutes: maxAffordableMinutes,
+    unmetMinutes,
+    suppliedWh,
+    unmetWh: Math.max(0, unmetWh),
+    allocations,
+    reason: unmetMinutes > 0 ? 'INSUFFICIENT_BATTERY' : undefined,
+  };
 }
 
 export function dischargeBatteriesForMinutes(
@@ -133,11 +261,11 @@ export function chargeBatteriesFromGrid(
     const deficitWh = Math.max(0, bat.capacityWh - bat.remainingWh);
     if (deficitWh <= 0) continue;
 
-    const chargeMinutes = bat.chargeTimeMinutes && bat.chargeTimeMinutes > 0
-      ? bat.chargeTimeMinutes
-      : 240;
+    const chargeMinutes =
+      bat.chargeTimeMinutes && bat.chargeTimeMinutes > 0 ? bat.chargeTimeMinutes : 240;
     const nominalChargeWatts = bat.capacityWh / (chargeMinutes / 60);
-    const maxChargeKw = Math.min(nominalChargeWatts, bat.maxOutputWatts || nominalChargeWatts) / 1000;
+    const maxChargeKw =
+      Math.min(nominalChargeWatts, bat.maxOutputWatts || nominalChargeWatts) / 1000;
 
     const drawKw = Math.min(budgetKw, maxChargeKw);
     const rawEnergyWh = drawKw * 1000;
@@ -147,8 +275,9 @@ export function chargeBatteriesFromGrid(
     if (storedWh > 0) {
       bat.remainingWh = Number((bat.remainingWh + storedWh).toFixed(2));
       bat.chargedFromGridWh = Number((bat.chargedFromGridWh + actualDrawKw * 1000).toFixed(2));
-      const costRaw = (actualDrawKw) * Math.max(0, ratePerKwhUah);
-      bat.chargingCostUah = Number((bat.chargingCostUah + costRaw).toFixed(2));
+      const costRaw = actualDrawKw * Math.max(0, ratePerKwhUah);
+      bat.chargingCostRawUah = Number((bat.chargingCostRawUah + costRaw).toFixed(4));
+      bat.chargingCostUah = Number(bat.chargingCostRawUah.toFixed(2));
 
       budgetKw = Number((budgetKw - actualDrawKw).toFixed(4));
       totalChargeWh = Number((totalChargeWh + storedWh).toFixed(2));

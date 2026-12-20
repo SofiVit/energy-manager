@@ -28,6 +28,9 @@ export interface ScheduledDeviceDto {
   allowBackupPower: boolean;
   priority: number;
   unmetMinutes: number;
+  scheduledKwh: number;
+  gridKwh: number;
+  batteryKwh: number;
   slots: DeviceSlotDto[];
 }
 
@@ -58,9 +61,11 @@ export interface PlanningCalculationResult {
   optimization: {
     costBeforeUah: number;
     costAfterUah: number;
+    effectiveCostBeforeUah: number;
+    effectiveCostAfterUah: number;
     peakKwBefore: number;
     peakKwAfter: number;
-    savings30DaysUah: number;
+    savings30DaysUah: number | null;
     reason: string | null;
   };
   batteries: Array<{
@@ -71,7 +76,10 @@ export interface PlanningCalculationResult {
     maxOutputWatts: number;
     chargeTimeMinutes: number | null;
     estimatedRuntime: { hours: number; minutes: number };
+    initialWh: number;
     remainingWh: number;
+    baselineRemainingWh: number;
+    dischargedWh: number;
     gridEnergyKwh: number;
     chargingCostUah: number | null;
     unmetRechargeWh: number;
@@ -80,12 +88,22 @@ export interface PlanningCalculationResult {
   summary: {
     requestedKwh: number;
     scheduledKwh: number;
+    gridEnergyKwh: number;
+    batteryEnergyKwh: number;
+    batteryChargingGridKwh: number;
+    chargingLossKwh: number;
     dailyKwh: number;
     weeklyKwh: number;
     weeklyCostUah: number;
     monthlySeries: Array<{ month: string; costUah: number }>;
     byCategory: Record<string, number>;
-    byDevice: Array<{ id: string; title: string; kwh: number }>;
+    byDevice: Array<{
+      id: string;
+      title: string;
+      requestedKwh: number;
+      scheduledKwh: number;
+      kwh: number;
+    }>;
     unavailableReasons: string[];
   };
 }
@@ -111,24 +129,42 @@ function normalizeTariffMode(v: unknown): 'single' | 'dual' | 'triple' | 'custom
   return 'single';
 }
 
+function parseHourValue(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 23) {
+    return val;
+  }
+  if (typeof val === 'string') {
+    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(val.trim());
+    if (match) return Number(match[1]);
+  }
+  return null;
+}
+
 function extractOutageHours(rawSchedule: unknown): number[] {
   if (!Array.isArray(rawSchedule)) return [];
   const hours = new Set<number>();
+
   for (const item of rawSchedule) {
-    if (typeof item === 'number' && item >= 0 && item <= 23) {
-      hours.add(Math.floor(item));
-    } else if (item && typeof item === 'object') {
+    const direct = parseHourValue(item);
+    if (direct !== null) {
+      hours.add(direct);
+      continue;
+    }
+
+    if (item && typeof item === 'object') {
       const rec = item as Record<string, unknown>;
-      if (typeof rec.hour === 'number' && rec.hour >= 0 && rec.hour <= 23) {
-        hours.add(Math.floor(rec.hour));
-      }
+      const fromHour = parseHourValue(rec.hour) ?? parseHourValue(rec.start);
+      if (fromHour !== null) hours.add(fromHour);
+
       if (Array.isArray(rec.hours)) {
         for (const h of rec.hours) {
-          if (typeof h === 'number' && h >= 0 && h <= 23) hours.add(Math.floor(h));
+          const parsed = parseHourValue(h);
+          if (parsed !== null) hours.add(parsed);
         }
       }
     }
   }
+
   return Array.from(hours).sort((a, b) => a - b);
 }
 
@@ -152,7 +188,7 @@ export async function calculatePlanningForUser(
     ),
     pool.query(
       `SELECT outage_schedule, max_power_limit_kw, tariff_type,
-              base_tariff_rate, day_tariff, night_tariff, planning_scenario
+              base_tariff_rate, day_tariff, night_tariff
        FROM users
        WHERE id = $1`,
       [userId],
@@ -164,17 +200,14 @@ export async function calculatePlanningForUser(
 
   const tariffMode = input.tariffMode ?? normalizeTariffMode(userRow.tariff_type);
   const mathTariffType: TariffType = tariffMode;
-  const baseRateUah =
-    input.baseTariffUahPerKwh ?? Number(userRow.base_tariff_rate ?? 4.32);
+  const baseRateUah = input.baseTariffUahPerKwh ?? Number(userRow.base_tariff_rate ?? 4.32);
   const dayTariffUah =
-    input.dayTariffUahPerKwh ??
-    (userRow.day_tariff == null ? null : Number(userRow.day_tariff));
+    input.dayTariffUahPerKwh ?? (userRow.day_tariff == null ? null : Number(userRow.day_tariff));
   const nightTariffUah =
     input.nightTariffUahPerKwh ??
     (userRow.night_tariff == null ? null : Number(userRow.night_tariff));
 
-  const gridLimitKw =
-    input.gridLimitKw ?? Number(userRow.max_power_limit_kw ?? 3.5);
+  const gridLimitKw = input.gridLimitKw ?? Number(userRow.max_power_limit_kw ?? 3.5);
 
   const batteryInputs: BatterySourceInput[] = sourcesRes.rows
     .filter((s) => s.type !== 'generator')
@@ -188,9 +221,9 @@ export async function calculatePlanningForUser(
     }));
 
   const initialChargePct =
-    typeof (input as { initialChargePercent?: number }).initialChargePercent === 'number'
-      ? (input as { initialChargePercent?: number }).initialChargePercent!
-      : 100;
+    typeof input.initialChargePercent === 'number' ? input.initialChargePercent : 100;
+
+  const chargeEfficiency = 0.9;
 
   const baselineBatteries = createBatteryStates(batteryInputs, initialChargePct);
   const optimizedBatteries = createBatteryStates(batteryInputs, initialChargePct);
@@ -209,14 +242,8 @@ export async function calculatePlanningForUser(
     };
   });
 
-  // Baseline: фиксируем устройства в их текущем режиме без переноса/оптимизации тарифов
-  const baselineTasks: ApplianceTask[] = tasks.map((t) => ({
-    ...t,
-    operatingMode: 'continuous',
-  }));
-
   const baselineResult = generateSmartSchedule(
-    baselineTasks,
+    tasks,
     gridLimitKw,
     'cost_minimization',
     {
@@ -226,6 +253,7 @@ export async function calculatePlanningForUser(
       baseRateUah,
       dayRateUah: dayTariffUah,
       nightRateUah: nightTariffUah,
+      chargeEfficiency,
       enableBatteryCharging: false,
     },
     true,
@@ -242,7 +270,7 @@ export async function calculatePlanningForUser(
       baseRateUah,
       dayRateUah: dayTariffUah,
       nightRateUah: nightTariffUah,
-      chargeEfficiency: 0.9,
+      chargeEfficiency,
       enableBatteryCharging: true,
     },
     true,
@@ -251,16 +279,31 @@ export async function calculatePlanningForUser(
   const deviceById = new Map(devicesRes.rows.map((d) => [String(d.id), d]));
   const scheduledDevices: ScheduledDeviceDto[] = optimizedResult.devices.map((out) => {
     const row = deviceById.get(out.id)!;
+    const powerWatts = Number(row.power_watts ?? 0);
+
+    let gridMinutes = 0;
+    let batteryMinutes = 0;
+    for (const slot of out.slots) {
+      if (slot.powerSourceType === 'grid') gridMinutes += slot.minutes;
+      if (slot.powerSourceType === 'battery') batteryMinutes += slot.minutes;
+    }
+
+    const gridKwh = calculateEnergyKWh(powerWatts, gridMinutes);
+    const batteryKwh = calculateEnergyKWh(powerWatts, batteryMinutes);
+
     return {
       id: out.id,
       title: out.title,
       categoryId: row.category_id == null ? null : Number(row.category_id),
-      powerWatts: Number(row.power_watts ?? 0),
+      powerWatts,
       avgDurationMinutes: Number(row.avg_duration_minutes ?? 60),
       operatingMode: (row.operating_mode ?? 'flexible') as ScheduledDeviceDto['operatingMode'],
       allowBackupPower: Boolean(row.allow_backup_power),
       priority: Number(row.priority ?? 3),
       unmetMinutes: out.unmetMinutes,
+      scheduledKwh: Number((gridKwh + batteryKwh).toFixed(4)),
+      gridKwh,
+      batteryKwh,
       slots: out.slots,
     };
   });
@@ -280,42 +323,98 @@ export async function calculatePlanningForUser(
       .toFixed(4),
   );
 
-  const scheduledKwh = Number(
-    hourly.reduce((sum, h) => sum + calculateEnergyKWh(h.gridLoadKw * 1000, 60), 0).toFixed(4),
+  const gridEnergyKwh = Number(
+    scheduledDevices.reduce((sum, d) => sum + d.gridKwh, 0).toFixed(4),
   );
+  const batteryEnergyKwh = Number(
+    scheduledDevices.reduce((sum, d) => sum + d.batteryKwh, 0).toFixed(4),
+  );
+  const scheduledKwh = Number((gridEnergyKwh + batteryEnergyKwh).toFixed(4));
+
+  const batteryChargingGridKwh = Number(
+    optimizedBatteries.reduce((sum, b) => sum + b.chargedFromGridWh / 1000, 0).toFixed(4),
+  );
+  const chargingLossKwh = Number(
+    optimizedBatteries
+      .reduce((sum, b) => {
+        const storedKwh = Math.max(0, (b.remainingWh - b.initialWh) / 1000);
+        const gridKwh = b.chargedFromGridWh / 1000;
+        return sum + Math.max(0, gridKwh - storedKwh);
+      }, 0)
+      .toFixed(4),
+  );
+
+  const baselineUnrestoredWh = baselineBatteries.reduce(
+    (sum, b) => sum + Math.max(0, b.initialWh - b.remainingWh),
+    0,
+  );
+  const baselineRechargeCostRawUah =
+    (baselineUnrestoredWh / 1000 / chargeEfficiency) * Math.max(0, baseRateUah);
+
+  const optimizedUnrestoredWh = optimizedBatteries.reduce(
+    (sum, b) => sum + Math.max(0, b.initialWh - b.remainingWh),
+    0,
+  );
+  const optimizedRechargeCostRawUah =
+    (optimizedUnrestoredWh / 1000 / chargeEfficiency) * Math.max(0, baseRateUah);
+
+  const effectiveCostBeforeRawUah = baselineResult.totalCostRawUah + baselineRechargeCostRawUah;
+  const effectiveCostAfterRawUah = optimizedResult.totalCostRawUah + optimizedRechargeCostRawUah;
 
   const costBeforeUah = Number(baselineResult.totalCostRawUah.toFixed(2));
   const costAfterUah = Number(optimizedResult.totalCostRawUah.toFixed(2));
+  const effectiveCostBeforeUah = Number(effectiveCostBeforeRawUah.toFixed(2));
+  const effectiveCostAfterUah = Number(effectiveCostAfterRawUah.toFixed(2));
+
   const peakKwBefore = Math.max(0, ...baselineResult.hourly.map((h) => h.gridLoadKw));
   const peakKwAfter = Math.max(0, ...hourly.map((h) => h.gridLoadKw));
 
+  const horizonDays = input.daysHorizon ?? 30;
   const comparableVolume = baselineResult.unmetMinutes === optimizedResult.unmetMinutes;
-  const savings30DaysUah = comparableVolume
-    ? Number(((costBeforeUah - costAfterUah) * 30).toFixed(2))
-    : 0;
+  const comparableBatteryReserve = Math.abs(baselineUnrestoredWh - optimizedUnrestoredWh) < 1;
 
+  let savings30DaysUah: number | null = null;
+  let savingsReason: string | null = null;
+
+  if (!comparableVolume) {
+    savingsReason =
+      'Incomplete execution volume between Baseline and Optimized: savings are hidden.';
+  } else if (!comparableBatteryReserve) {
+    savingsReason =
+      'Different remaining battery charge between Baseline and Optimized: savings comparison is invalid.';
+  } else {
+    const rawSavingsHorizon = (effectiveCostBeforeRawUah - effectiveCostAfterRawUah) * horizonDays;
+    savings30DaysUah = Number(rawSavingsHorizon.toFixed(2));
+  }
+
+  const baselineById = new Map(baselineBatteries.map((b) => [b.id, b]));
   const totalDevicePowerWatts = scheduledDevices.reduce((sum, d) => sum + d.powerWatts, 0);
-  const batteries = optimizedBatteries.map((b) => ({
-    id: b.id,
-    title: b.title,
-    type: b.type,
-    capacityWh: b.capacityWh,
-    maxOutputWatts: b.maxOutputWatts,
-    chargeTimeMinutes: b.chargeTimeMinutes,
-    estimatedRuntime: calculateBatteryRuntime(b.capacityWh, totalDevicePowerWatts),
-    remainingWh: b.remainingWh,
-    gridEnergyKwh: Number((b.chargedFromGridWh / 1000).toFixed(4)),
-    chargingCostUah: b.chargingCostUah,
-    unmetRechargeWh: Number(Math.max(0, b.capacityWh - b.remainingWh).toFixed(2)),
-    assumedInitialCharge: b.assumedInitialCharge,
-  }));
+
+  const batteries = optimizedBatteries.map((b) => {
+    const baseBat = baselineById.get(b.id);
+    return {
+      id: b.id,
+      title: b.title,
+      type: b.type,
+      capacityWh: b.capacityWh,
+      maxOutputWatts: b.maxOutputWatts,
+      chargeTimeMinutes: b.chargeTimeMinutes,
+      estimatedRuntime: calculateBatteryRuntime(b.capacityWh, totalDevicePowerWatts),
+      initialWh: b.initialWh,
+      remainingWh: b.remainingWh,
+      baselineRemainingWh: baseBat?.remainingWh ?? b.remainingWh,
+      dischargedWh: b.dischargedWh,
+      gridEnergyKwh: Number((b.chargedFromGridWh / 1000).toFixed(4)),
+      chargingCostUah: b.chargingCostUah,
+      unmetRechargeWh: Number(Math.max(0, b.capacityWh - b.remainingWh).toFixed(2)),
+      assumedInitialCharge: b.assumedInitialCharge,
+    };
+  });
 
   const byCategory: Record<string, number> = {};
   for (const d of scheduledDevices) {
     const key = d.categoryId == null ? 'uncategorized' : String(d.categoryId);
-    byCategory[key] = Number(
-      ((byCategory[key] ?? 0) + calculateEnergyKWh(d.powerWatts, d.avgDurationMinutes)).toFixed(4),
-    );
+    byCategory[key] = Number(((byCategory[key] ?? 0) + d.scheduledKwh).toFixed(4));
   }
 
   const mathEngineReady = true;
@@ -325,7 +424,7 @@ export async function calculatePlanningForUser(
     const scheduleDate = new Date().toISOString().slice(0, 10);
     const dbStrategy = mapStrategyToDb(input.strategy);
     const totalEnergyKwh = Number(Math.min(9999.99, scheduledKwh).toFixed(2));
-    const totalCostUah = Number(Math.min(999999.99, costAfterUah).toFixed(2));
+    const totalCostUah = Number(Math.min(999999.99, effectiveCostAfterRawUah).toFixed(2));
 
     await pool.query(
       `INSERT INTO schedules (user_id, schedule_date, strategy, total_energy_kwh, total_cost_uah, schedule_data)
@@ -337,7 +436,10 @@ export async function calculatePlanningForUser(
         totalEnergyKwh,
         totalCostUah,
         JSON.stringify({
-          baseline: { total_energy_kwh: requestedKwh, total_cost_uah: costBeforeUah },
+          baseline: {
+            total_energy_kwh: requestedKwh,
+            total_cost_uah: effectiveCostBeforeUah,
+          },
           hours: hourly,
           devices: scheduledDevices,
           warnings: optimizedResult.warnings,
@@ -349,9 +451,17 @@ export async function calculatePlanningForUser(
   }
 
   const weeklyKwh = Number((scheduledKwh * 7).toFixed(2));
-  const weeklyCostUah = Number((costAfterUah * 7).toFixed(2));
-  const horizonDays = input.daysHorizon ?? 30;
+  const weeklyCostUah = Number((effectiveCostAfterRawUah * 7).toFixed(2));
   const monthsCount = Math.max(1, Math.ceil(horizonDays / 30));
+  const monthlySeries = Array.from({ length: monthsCount }, (_, idx) => {
+    const remainingDays = Math.max(0, Math.min(30, horizonDays - idx * 30));
+    return {
+      month: `M${idx + 1}`,
+      costUah: Number((effectiveCostAfterRawUah * remainingDays).toFixed(2)),
+    };
+  });
+
+  const unavailableReasons = optimizedResult.warnings.map((w) => w.message);
 
   return {
     mathEngineReady,
@@ -373,31 +483,34 @@ export async function calculatePlanningForUser(
     optimization: {
       costBeforeUah,
       costAfterUah,
+      effectiveCostBeforeUah,
+      effectiveCostAfterUah,
       peakKwBefore,
       peakKwAfter,
       savings30DaysUah,
-      reason: comparableVolume
-        ? null
-        : 'Неполный объём выполнения между Baseline и Optimized: экономия за 30 дней скрыта.',
+      reason: savingsReason,
     },
     batteries,
     summary: {
       requestedKwh,
       scheduledKwh,
+      gridEnergyKwh,
+      batteryEnergyKwh,
+      batteryChargingGridKwh,
+      chargingLossKwh,
       dailyKwh: scheduledKwh,
       weeklyKwh,
       weeklyCostUah,
-      monthlySeries: Array.from({ length: monthsCount }, (_, idx) => ({
-        month: `M${idx + 1}`,
-        costUah: Number((costAfterUah * 30).toFixed(2)),
-      })),
+      monthlySeries,
       byCategory,
       byDevice: scheduledDevices.map((d) => ({
         id: d.id,
         title: d.title,
-        kwh: calculateEnergyKWh(d.powerWatts, d.avgDurationMinutes),
+        requestedKwh: calculateEnergyKWh(d.powerWatts, d.avgDurationMinutes),
+        scheduledKwh: d.scheduledKwh,
+        kwh: d.scheduledKwh,
       })),
-      unavailableReasons: [],
+      unavailableReasons,
     },
   };
 }

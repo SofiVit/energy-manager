@@ -1,13 +1,7 @@
-import { Router, type Request, type Response } from 'express';
-import { authenticateToken } from '../middleware/auth.middleware';
+import { Router, type Response } from 'express';
+import { authenticateToken, type AuthRequest } from '../middleware/auth.middleware';
 import { PlanningCalculateSchema } from '../schemas/planning.schemas';
 import { calculatePlanningForUser } from '../services/planning.service';
-
-type AuthRequest = Request & {
-  user?: {
-    userId?: string;
-  };
-};
 
 export const planningRouter = Router();
 
@@ -20,17 +14,17 @@ planningRouter.post(
       if (!parsed.success) {
         res.status(400).json({
           error: 'VALIDATION_ERROR',
-          message: 'Некоректні параметри розрахунку планування',
+          message: 'Invalid planning calculation parameters',
           details: parsed.error.issues,
         });
         return;
       }
 
-      const userId = req.user?.userId;
+      const userId = req.user?.id;
       if (!userId) {
         res.status(401).json({
           error: 'UNAUTHORIZED',
-          message: 'Не вдалося визначити користувача з токена',
+          message: 'Unable to determine user from token',
         });
         return;
       }
@@ -41,7 +35,7 @@ planningRouter.post(
       console.error('[POST /api/planning/calculate] error:', error);
       res.status(500).json({
         error: 'PLANNING_CALCULATION_FAILED',
-        message: 'Помилка розрахунку планування',
+        message: 'Planning calculation failed',
       });
     }
   },
