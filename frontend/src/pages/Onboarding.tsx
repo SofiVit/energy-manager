@@ -27,6 +27,7 @@ export default function Onboarding() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const deviceSaved = useRef(false);
+  const [deviceSavedToBackend, setDeviceSavedToBackend] = useState(false);
 
   // DEVICE FORM
   const [device, setDevice] = useState({
@@ -143,6 +144,7 @@ export default function Onboarding() {
           allow_backup_power: device.allow_backup_power,
         });
         deviceSaved.current = true;
+        setDeviceSavedToBackend(true);
       }
 
       // Save first source
@@ -466,7 +468,7 @@ export default function Onboarding() {
               <button
                 type="button"
                 className="onboarding-back"
-                disabled={saving || deviceSaved.current}
+                disabled={saving || deviceSavedToBackend}
                 onClick={() => {
                   setError("");
                   setStep(1);

@@ -3,12 +3,16 @@ import { getAuthToken } from "./authApi";
 import type { PlanningScenario } from "../pages/planningSchedule";
 import type { TariffMode } from "../pages/energyTariffs";
 
+export type OutageInterval = { start: string; end: string };
+
 export type PlanningPreferences = {
   dayTariff: number | null;
   nightTariff: number | null;
   tariffType: TariffMode;
   baseRateUah: number | null;
   outageHours: number[];
+  // Preserve minute-level intervals even though the UI only edits whole hours.
+  outageIntervals?: OutageInterval[];
   scenario: PlanningScenario;
 };
 
@@ -17,9 +21,7 @@ type ServerUser = {
   base_tariff_rate: number | string;
   day_tariff: number | string | null;
   night_tariff: number | string | null;
-  outage_schedule: Array<
-    string | { start: string; end: string }
-  >;
+  outage_schedule: Array<string | OutageInterval> | null;
   planning_scenario: PlanningScenario;
 };
 
@@ -60,10 +62,23 @@ async function request<T>(
 }
 
 function toPreferences(user: ServerUser): PlanningPreferences {
-  const outageHours = user.outage_schedule
+  const savedOutages = Array.isArray(user.outage_schedule)
+    ? user.outage_schedule
+    : [];
+
+  const outageHours = savedOutages
     .filter((item): item is string => typeof item === "string")
     .filter(item => /^([01]\d|2[0-3]):00$/.test(item))
     .map(item => Number(item.slice(0, 2)));
+
+  const outageIntervals = savedOutages
+    .filter((item): item is OutageInterval =>
+      typeof item === "object" &&
+      item !== null &&
+      typeof item.start === "string" &&
+      typeof item.end === "string"
+    )
+    .map(item => ({ start: item.start, end: item.end }));
 
   return {
     dayTariff: user.day_tariff === null ? null : Number(user.day_tariff),
@@ -71,6 +86,7 @@ function toPreferences(user: ServerUser): PlanningPreferences {
     tariffType: user.tariff_type,
     baseRateUah: Number(user.base_tariff_rate),
     outageHours: [...new Set(outageHours)].sort((a, b) => a - b),
+    outageIntervals,
     scenario: user.planning_scenario,
   };
 }
@@ -78,6 +94,11 @@ function toPreferences(user: ServerUser): PlanningPreferences {
 let writeQueue: Promise<unknown> = Promise.resolve();
 
 export const planningApi = {
+  // Wait for serialized settings writes before requesting a calculated schedule.
+  async waitForPendingWrites(): Promise<void> {
+    await writeQueue;
+  },
+
   async getPreferences(): Promise<PlanningPreferences> {
     await writeQueue.catch(() => {});
     const user = await request<ServerUser>("GET");
@@ -85,7 +106,8 @@ export const planningApi = {
   },
 
   updatePreferences(
-    preferences: PlanningPreferences
+    preferences: PlanningPreferences,
+    options: { includeOutageSchedule?: boolean } = {}
   ): Promise<PlanningPreferences> {
     const token = getAuthToken();
     if (!token) return Promise.reject(new Error("You are not signed in."));
@@ -95,9 +117,18 @@ export const planningApi = {
       day_tariff: preferences.dayTariff,
       night_tariff: preferences.nightTariff,
       planning_scenario: preferences.scenario,
-      outage_schedule: preferences.outageHours.map(
-        hour => `${String(hour).padStart(2, "0")}:00`
-      ),
+      // Do not overwrite minute-level outages when only tariffs or
+      // optimization strategy are being edited.
+      ...(options.includeOutageSchedule === false ? {} : {
+        outage_schedule: [
+          ...preferences.outageHours.map(
+            hour => `${String(hour).padStart(2, "0")}:00`
+          ),
+          ...(preferences.outageIntervals ?? []).map(
+            interval => ({ start: interval.start, end: interval.end })
+          ),
+        ],
+      }),
       ...(preferences.baseRateUah !== null
         ? { base_tariff_rate: preferences.baseRateUah }
         : {}),

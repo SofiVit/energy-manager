@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { devicesApi, type UserDevice } from "../api/devicesApi";
-import { sourcesApi, type UserSource } from "../api/sourcesApi";
-import { planningApi, type PlanningPreferences } from "../api/planningApi";
-import { settingsApi } from "../api/settingsApi";
-import { generatePlanningSchedule } from "./planningSchedule";
-import { isTariffConfigured, tariffRateForHour } from "./energyTariffs";
+import { planningApi } from "../api/planningApi";
+import {
+  calculateBackendPlanning,
+  toBackendStrategy,
+  type BackendPlanningResult,
+} from "../api/planningCalculationApi";
+import { toBackendDeviceHourlyEnergyChart } from "../adapters/mathChartAdapter";
 import "../styles/analytics.css";
 
 type Period = "day" | "week" | "month" | "year";
@@ -276,47 +278,56 @@ function CostBarChart({
 
 export default function Analytics() {
   const [devices, setDevices] = useState<UserDevice[]>([]);
-  const [sources, setSources] = useState<UserSource[]>([]);
-  const [planningSettings, setPlanningSettings] = useState<PlanningPreferences>({
-    dayTariff: null,
-    nightTariff: null,
-    tariffType: "custom",
-    baseRateUah: null,
-    outageHours: [],
-    scenario: "cost",
-  });
-  const [maxGridPowerKw, setMaxGridPowerKw] = useState(3.7);
+  const [plan, setPlan] = useState<BackendPlanningResult | null>(null);
   const [period, setPeriod] = useState<Period>("day");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  // The backend owns all scheduling and tariff calculations.
+  // Viewing Analytics never saves a schedule.
   useEffect(() => {
     let mounted = true;
+    const controller = new AbortController();
+
     Promise.all([
       devicesApi.getDevices(),
-      sourcesApi.getSources(),
       planningApi.getPreferences(),
-      settingsApi.getProfile(),
     ])
-      .then(([deviceList, sourceList, planning, profile]) => {
-        if (!mounted) return;
-        const maxPower = Number(profile.max_power_limit_kw);
-        if (!Number.isFinite(maxPower) || maxPower <= 0) {
-          throw new Error("Invalid maximum grid power from backend.");
+      .then(async ([deviceList, planning]) => {
+        // Calculating after the queued settings writes avoids a stale forecast.
+        const response = await calculateBackendPlanning({
+          strategy: toBackendStrategy(planning.scenario),
+          daysHorizon: 30,
+          persistSchedule: false,
+        }, controller.signal);
+
+        if (!mounted || controller.signal.aborted) return;
+        if (!response.mathEngineReady ||
+            !Array.isArray(response.schedule?.devices) ||
+            !Array.isArray(response.schedule?.hourly)) {
+          throw new Error("Backend returned incomplete planning data.");
         }
+
         setDevices(deviceList);
-        setSources(sourceList);
-        setPlanningSettings(planning);
-        setMaxGridPowerKw(maxPower);
+        setPlan(response);
       })
       .catch((err: unknown) => {
-        if (mounted) setError(err instanceof Error ? err.message : "Unable to load analytics data.");
+        if (mounted && !controller.signal.aborted) {
+          setError(err instanceof Error
+            ? err.message
+            : "Unable to load analytics data.");
+        }
       })
       .finally(() => {
-        if (mounted) setLoading(false);
+        if (mounted && !controller.signal.aborted) {
+          setLoading(false);
+        }
       });
 
-    return () => { mounted = false; };
+    return () => {
+      mounted = false;
+      controller.abort();
+    };
   }, []);
 
   const activeDevices = useMemo(
@@ -324,109 +335,34 @@ export default function Analytics() {
     [devices]
   );
 
-  const schedule = useMemo(
-    () =>
-      generatePlanningSchedule(devices, {
-        dayTariff: planningSettings.dayTariff,
-        nightTariff: planningSettings.nightTariff,
-        tariffType: planningSettings.tariffType,
-        baseRateUah: planningSettings.baseRateUah,
-        outageHours: planningSettings.outageHours,
-        sources,
-        maxPowerKw: maxGridPowerKw,
-        scenario: planningSettings.scenario,
-      }),
-    [devices, planningSettings, sources, maxGridPowerKw]
-  );
-
   const analytics = useMemo(() => {
-    const plannedById = new Map(
-      schedule.devices.map((item) => [item.id, item])
-    );
-
-    const consumptionByDevice = activeDevices
-      .map((device) => {
-        const planned = plannedById.get(device.id);
-
-        const minutes = planned
-          ? planned.slotMinutes.reduce(
-              (sum, current) => sum + current,
-              0
-            )
-          : 0;
-
-        return {
-          id: device.id,
-          title: device.title,
-          kwh:
-            (device.power_watts * minutes) / 60000,
-          powerWatts: device.power_watts
-        };
-      })
+    // These are view-model transformations of server-calculated data,
+    // NOT a second optimizer in the browser.
+    const consumptionByDevice = (plan?.schedule.devices ?? [])
+      .map((device) => ({
+        id: device.id,
+        title: device.title,
+        kwh: device.scheduledKwh,
+        powerWatts: device.powerWatts,
+      }))
       .sort((a, b) => b.kwh - a.kwh);
 
-    const dailyKwh = consumptionByDevice.reduce(
-      (sum, device) => sum + device.kwh,
-      0
-    );
-
-    const hourlyKwh = Array.from(
-      { length: 24 },
-      (_, hour) => {
-        return activeDevices.reduce((sum, device) => {
-          const planned = plannedById.get(device.id);
-
-          const minutes =
-            planned?.slotMinutes[hour] ?? 0;
-
-          return (
-            sum +
-            (device.power_watts * minutes) / 60000
-          );
-        }, 0);
-      }
-    );
-
-    const hasTariffs = isTariffConfigured(planningSettings);
+    const dailyKwh = plan?.summary.scheduledKwh ?? 0;
+    const hourlyKwh = plan
+      ? toBackendDeviceHourlyEnergyChart(plan).values
+      : Array<number>(24).fill(0);
 
     const scheduleComplete =
+      plan !== null &&
       activeDevices.length > 0 &&
-      activeDevices.every((device) => {
-        const planned = plannedById.get(device.id);
-        return (
-          planned !== undefined &&
-          planned.scheduledMinutes >=
-            planned.requestedMinutes - 0.01
-        );
-      });
+      plan.schedule.unmetMinutes === 0;
 
-    let dailyCost: number | null = null;
-
-    if (
-      activeDevices.length > 0 &&
-      hasTariffs &&
-      scheduleComplete &&
-      schedule.backupEnergyWh === 0
-    ) {
-      let calculatedCost = 0;
-
-      for (const device of activeDevices) {
-        const planned = plannedById.get(device.id);
-
-        if (!planned) continue;
-
-        planned.slotMinutes.forEach((minutes, hour) => {
-          const rate = tariffRateForHour(hour, planningSettings);
-          const slot = planned.slots[hour];
-          if (minutes <= 0 || slot === "idle" || slot === "bat" || rate === null) {
-            return;
-          }
-          calculatedCost += (device.power_watts * minutes / 60000) * rate;
-        });
-      }
-
-      dailyCost = calculatedCost;
-    }
+    // Includes the backend's effective battery-recharge valuation.
+    // Incomplete plans should not be presented as complete cost forecasts.
+    const dailyCost = plan && scheduleComplete &&
+      Number.isFinite(plan.optimization.effectiveCostAfterUah)
+      ? plan.optimization.effectiveCostAfterUah
+      : null;
 
     return {
       consumptionByDevice,
@@ -441,11 +377,7 @@ export default function Analytics() {
         ? null
         : dailyCost * 30,
     };
-  }, [
-    activeDevices,
-    schedule,
-    planningSettings
-  ]);
+  }, [plan, activeDevices]);
 
   const daysInMonths = useMemo(() => {
     const year = new Date().getFullYear();
@@ -587,8 +519,8 @@ export default function Analytics() {
           Energy Consumption &amp; Cost Analysis
         </h1>
         <p>
-          Explore energy consumption estimates, device usage,
-          costs, and future forecasts.
+          Backend-based estimates using your saved devices and tariffs.
+          Repeated-day forecasts are not measured history.
         </p>
       </header>
 
@@ -733,8 +665,7 @@ export default function Analytics() {
               <div className="em-analytics-empty">
                 Cost estimate unavailable.
                 <small>
-                  Set tariffs in Planning and ensure the
-                  schedule is complete without backup power.
+                  Check tariffs and make sure the Backend schedule is complete.
                 </small>
               </div>
             )}

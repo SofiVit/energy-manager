@@ -12,6 +12,7 @@ import {
 } from '../math';
 import { generateBaselineSchedule } from '../math/baseline';
 import type { PlanningCalculateInput } from '../schemas/planning.schemas';
+import { hourlyOutageMask } from '../utils/outage';
 
 export interface DeviceSlotDto {
   hour: number;
@@ -131,44 +132,12 @@ function normalizeTariffMode(v: unknown): 'single' | 'dual' | 'triple' | 'custom
   return 'single';
 }
 
-function parseHourValue(val: unknown): number | null {
-  if (typeof val === 'number' && Number.isInteger(val) && val >= 0 && val <= 23) {
-    return val;
-  }
-  if (typeof val === 'string') {
-    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(val.trim());
-    if (match) return Number(match[1]);
-  }
-  return null;
-}
-
+// The current math engine uses whole-hour slots. When an outage overlaps
+// any minute of an hour, conservatively mark the entire hour unavailable.
+// This does not implement minute-by-minute scheduling.
 function extractOutageHours(rawSchedule: unknown): number[] {
-  if (!Array.isArray(rawSchedule)) return [];
-
-  const hours = new Set<number>();
-
-  for (const item of rawSchedule) {
-    const direct = parseHourValue(item);
-    if (direct !== null) {
-      hours.add(direct);
-      continue;
-    }
-
-    if (item && typeof item === 'object') {
-      const rec = item as Record<string, unknown>;
-      const fromHour = parseHourValue(rec.hour) ?? parseHourValue(rec.start);
-      if (fromHour !== null) hours.add(fromHour);
-
-      if (Array.isArray(rec.hours)) {
-        for (const h of rec.hours) {
-          const parsed = parseHourValue(h);
-          if (parsed !== null) hours.add(parsed);
-        }
-      }
-    }
-  }
-
-  return Array.from(hours).sort((a, b) => a - b);
+  return hourlyOutageMask(rawSchedule)
+    .flatMap((blocked, hour) => blocked ? [hour] : []);
 }
 
 export async function calculatePlanningForUser(

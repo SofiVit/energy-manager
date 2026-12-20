@@ -12,160 +12,183 @@ import {
   Pie,
   Cell,
 } from "recharts";
+import { devicesApi, type UserDevice } from "../api/devicesApi";
 import {
-  devicesApi,
-  type UserDevice,
-} from "../api/devicesApi";
-import { calculateDashboard } from "./dashboardData";
-import { getAuthToken } from "../api/authApi";
-import { sourcesApi, type UserSource } from "../api/sourcesApi";
+  dashboardApi,
+  type DashboardSummary,
+  type DashboardNotifications,
+} from "../api/dashboardApi";
+import { planningApi } from "../api/planningApi";
 import {
-  calculateWeeklyPlanningMetrics,
-  type ProfileTariff,
-} from "./dashboardSavings";
+  calculateBackendPlanning,
+  toBackendStrategy,
+  type BackendPlanningResult,
+} from "../api/planningCalculationApi";
 import "../styles/dashboard.css";
+
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const CATEGORY_COLORS = [
+  "#60D94F", "#3978FF", "#FFD600", "#AE80FF", "#F5F5F5", "#B5B5B5",
+];
 
 export default function Dashboard() {
   const [devices, setDevices] = useState<UserDevice[]>([]);
+  const [summary, setSummary] = useState<DashboardSummary | null>(null);
+  const [notifications, setNotifications] = useState<DashboardNotifications | null>(null);
+  const [plan, setPlan] = useState<BackendPlanningResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [profileTariff, setProfileTariff] = useState<ProfileTariff | null>(null);
-  const [tariffLoading, setTariffLoading] = useState(true);
-  const [sources, setSources] = useState<UserSource[]>([]);
-  const [sourcesReady, setSourcesReady] = useState(false);
-
+  const [planningError, setPlanningError] = useState("");
   const [infoMode, setInfoMode] = useState<"tip" | "device">("tip");
 
   useEffect(() => {
-    let mounted = true;
+    let controller: AbortController | null = null;
 
-    async function loadDevices() {
+    async function refresh() {
+      controller?.abort();
+      const current = new AbortController();
+      controller = current;
+      const { signal } = current;
+
+      setLoading(true);
+      setError("");
+      setPlanningError("");
+      setPlan(null);
+
       try {
-        const deviceList = await devicesApi.getDevices();
+        // Devices are used only for category names. All energy results
+        // come from the backend planning and dashboard endpoints.
+        const [deviceList, dashboard, notices, prefs] = await Promise.all([
+          devicesApi.getDevices(),
+          dashboardApi.getSummary(signal),
+          dashboardApi.getNotifications(signal),
+          planningApi.getPreferences(),
+        ]);
+        if (signal.aborted) return;
 
-        if (mounted) {
-          setDevices(deviceList);
-          setError("");
+        setDevices(deviceList);
+        setSummary(dashboard);
+        setNotifications(notices);
+
+        try {
+          // Read-only preview: visiting Dashboard must never save a schedule.
+          const calculated = await calculateBackendPlanning({
+            strategy: toBackendStrategy(prefs.scenario),
+            daysHorizon: 30,
+            persistSchedule: false,
+          }, signal);
+          if (!signal.aborted) {
+            if (!calculated.mathEngineReady) {
+              throw new Error("The planning engine is not ready.");
+            }
+            setPlan(calculated);
+          }
+        } catch (err) {
+          if (!signal.aborted) {
+            setPlanningError(err instanceof Error
+              ? err.message : "Unable to calculate the backend forecast.");
+          }
         }
       } catch (err) {
-        if (mounted) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load devices."
-          );
+        if (!signal.aborted) {
+          setError(err instanceof Error
+            ? err.message : "Unable to load Dashboard data.");
+          setSummary(null);
+          setNotifications(null);
         }
       } finally {
-        if (mounted) {
-          setLoading(false);
-        }
+        if (!signal.aborted) setLoading(false);
       }
     }
 
-    void loadDevices();
+    void refresh();
+    // Refresh when returning to the page after editing devices or tariffs.
+    window.addEventListener("focus", refresh);
+    const noticeTimer = window.setInterval(() => {
+      if (!controller || controller.signal.aborted) return;
+      void dashboardApi.getNotifications(controller.signal)
+        .then(value => {
+          if (!controller?.signal.aborted) setNotifications(value);
+        })
+        .catch(() => { /* Keep the last known notification. */ });
+    }, 60_000);
 
     return () => {
-      mounted = false;
+      controller?.abort();
+      window.removeEventListener("focus", refresh);
+      window.clearInterval(noticeTimer);
     };
   }, []);
 
   useEffect(() => {
-    let mounted = true;
-    const token = getAuthToken();
-
-    async function loadTariff() {
-      try {
-        if (!token) throw new Error("Authentication required.");
-        const apiBase = (
-          import.meta.env.VITE_API_URL || "http://localhost:5000"
-        ).replace(/\/$/, "");
-
-        const response = await fetch(`${apiBase}/api/auth/me`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!response.ok) throw new Error(`Failed to load profile (${response.status}).`);
-
-        const user = (await response.json()) as ProfileTariff;
-        if (mounted) setProfileTariff(user);
-      } catch (err) {
-        if (mounted) console.error("Tariff loading error:", err);
-      } finally {
-        if (mounted) setTariffLoading(false);
-      }
-    }
-
-    void loadTariff();
-    return () => { mounted = false; };
-  }, []);
-
-  useEffect(() => {
-    let mounted = true;
-    async function loadSources() {
-      try {
-        const list = await sourcesApi.getSources();
-        if (mounted) {
-          setSources(list);
-          setSourcesReady(true);
-        }
-      } catch (err) {
-        if (mounted) console.error("Sources loading error:", err);
-      }
-    }
-
-    void loadSources();
-    return () => { mounted = false; };
-  }, []);
-
-  useEffect(() => {
     const timer = window.setTimeout(() => {
-      setInfoMode(current =>
-        current === "tip" ? "device" : "tip"
-      );
+      setInfoMode(current => current === "tip" ? "device" : "tip");
     }, 8000);
-
     return () => window.clearTimeout(timer);
   }, [infoMode]);
 
   function switchInfo() {
-    setInfoMode(current =>
-      current === "tip" ? "device" : "tip"
-    );
+    setInfoMode(current => current === "tip" ? "device" : "tip");
   }
 
-  const weeklyMetrics = useMemo(() => {
-    if (loading || error || tariffLoading || !sourcesReady || !profileTariff) {
-      return null;
+  const data = useMemo(() => {
+    const dailyKwh = plan?.summary.scheduledKwh ?? null;
+    const totalConsumption = plan?.summary.weeklyKwh ?? null;
+    const scheduleComplete = plan !== null && plan.schedule.unmetMinutes === 0;
+    const totalCost = scheduleComplete && plan && summary && summary.active_devices > 0
+      ? plan.summary.weeklyCostUah
+      : null;
+
+    // Seven equal days are a projection, not historical meter readings.
+    const weeklyData = DAYS.map(day => ({
+      day,
+      kwh: dailyKwh === null ? 0 : Number(dailyKwh.toFixed(4)),
+    }));
+
+    const categoryNames = new Map<string, string>();
+    for (const device of devices) {
+      categoryNames.set(String(device.category_id),
+        device.category_name ?? `Category ${device.category_id}`);
     }
-    return calculateWeeklyPlanningMetrics(devices, sources, profileTariff);
-  }, [loading, error, tariffLoading, sourcesReady, profileTariff, devices, sources]);
 
-  const data = useMemo(
-    () => calculateDashboard(devices, null, weeklyMetrics?.costUah ?? null),
-    [devices, weeklyMetrics]
-  );
+    const categoryData = Object.entries(plan?.summary.byCategory ?? {})
+      .filter(([, value]) => Number(value) > 0)
+      .map(([id, value], index) => ({
+        name: categoryNames.get(id) ?? "Other",
+        value: Number(value),
+        percentage: dailyKwh && dailyKwh > 0
+          ? (Number(value) / dailyKwh) * 100 : 0,
+        color: CATEGORY_COLORS[index % CATEGORY_COLORS.length],
+      }));
 
-  const weeklySavings = weeklyMetrics?.savingsUah ?? null;
+    const topDevice = plan?.summary.byDevice
+      .slice()
+      .sort((a, b) => b.scheduledKwh - a.scheduledKwh)[0];
 
-  const maxConsumption = Math.max(
-    0,
-    ...data.weeklyData.map(item => item.kwh)
-  );
+    return {
+      weeklyData,
+      totalConsumption,
+      totalCost,
+      activeDevicesCount: summary?.active_devices ?? null,
+      categoryData,
+      topDevice: topDevice?.scheduledKwh ? topDevice.title : null,
+    };
+  }, [devices, plan, summary]);
 
-  const rawStep = maxConsumption > 0
-    ? maxConsumption / 9
-    : 0.1;
+  const weeklySavings = plan && plan.schedule.unmetMinutes === 0 &&
+    plan.optimization.reason === null &&
+    plan.optimization.savings30DaysUah !== null
+      ? Number((plan.optimization.savings30DaysUah * 7 / 30).toFixed(2))
+      : null;
 
-  const magnitude = Math.pow(
-    10,
-    Math.floor(Math.log10(rawStep))
-  );
+  const upcomingOutage = notifications?.next_outage ?? summary?.next_outage;
 
+  const maxConsumption = Math.max(0, ...data.weeklyData.map(item => item.kwh));
+  const rawStep = maxConsumption > 0 ? maxConsumption / 9 : 0.1;
+  const magnitude = 10 ** Math.floor(Math.log10(rawStep));
   const step = Math.ceil(rawStep / magnitude) * magnitude;
-
-  const ticks = Array.from(
-    { length: 10 },
-    (_, index) => Number((index * step).toFixed(6))
-  );
+  const ticks = Array.from({ length: 10 },
+    (_, index) => Number((index * step).toFixed(6)));
 
   return (
     <div className="dashboard">
@@ -186,28 +209,67 @@ export default function Dashboard() {
             </p>
           )}
 
+          {planningError && (
+            <p role="status" style={{ color: "#fad703" }}>
+              Backend planning: {planningError}
+            </p>
+          )}
+
+          {!loading && upcomingOutage &&
+            (upcomingOutage.is_active || notifications?.should_warn === true) && (
+              <div
+                role="alert"
+                style={{
+                  marginBottom: 16,
+                  padding: "12px 16px",
+                  borderRadius: 10,
+                  border: "1px solid rgba(250, 215, 3, 0.4)",
+                  backgroundColor: "rgba(250, 215, 3, 0.08)",
+                  color: "#fad703",
+                }}
+              >
+                {upcomingOutage.is_active
+                  ? `Power outage is active (${upcomingOutage.start}–${upcomingOutage.end}).`
+                  : `Power outage in ${Math.max(0, upcomingOutage.starts_in_minutes)} minutes (${upcomingOutage.start}–${upcomingOutage.end}).`}
+                {(notifications?.critical_devices?.length ?? 0) > 0 && (
+                  <span>
+                    {" "}Devices without backup:{" "}
+                    {notifications?.critical_devices
+                      .map(device => device.title)
+                      .join(", ")}.
+                  </span>
+                )}
+              </div>
+            )}
+          {plan && plan.schedule.unmetMinutes > 0 && (
+            <p role="status" style={{ color: "#fad703" }}>
+              {plan.schedule.unmetMinutes} minutes could not be scheduled.
+              Weekly cost and potential savings are unavailable for this incomplete plan.
+            </p>
+          )}
+
           <div className="statistics">
             <div className="stat-item">
-              <p>Estimated Requested Consumption</p>
+              <p>Planned Weekly Consumption</p>
               <h2>
                 {loading
                   ? "..."
-                  : error
+                  : data.totalConsumption === null
                     ? "—"
                     : data.totalConsumption.toFixed(2)}
-                {!loading && !error && <span> kWh</span>}
+                {!loading && data.totalConsumption !== null && <span> kWh</span>}
               </h2>
             </div>
 
             <div className="stat-item">
-              <p>Energy Cost</p>
+              <p>Estimated Weekly Cost</p>
               <h2>
-                {loading || tariffLoading
+                {loading
                   ? "..."
-                  : error || data.totalCost === null
+                  : data.totalCost === null
                     ? "—"
                     : data.totalCost.toFixed(2)}
-                {!loading && !tariffLoading && !error && data.totalCost !== null && (
+                {!loading && data.totalCost !== null && (
                   <span> UAH</span>
                 )}
               </h2>
@@ -218,17 +280,15 @@ export default function Dashboard() {
               <h2>
                 {loading
                   ? "..."
-                  : error
-                    ? "—"
-                    : data.activeDevicesCount}
+                  : data.activeDevicesCount ?? "—"}
               </h2>
             </div>
 
             <div className="stat-item">
               <p>Potential Savings</p>
               <h2>
-                {weeklySavings === null ? "—" : weeklySavings.toFixed(2)}
-                {weeklySavings !== null && <span> UAH/week</span>}
+                {loading ? "..." : weeklySavings === null ? "—" : weeklySavings.toFixed(2)}
+                {!loading && weeklySavings !== null && <span> UAH/week</span>}
               </h2>
             </div>
           </div>
@@ -238,7 +298,7 @@ export default function Dashboard() {
               <div className="chart-header">
                 <div>
                   <h3>Energy Consumption</h3>
-                  <p>Estimated consumption · kWh</p>
+                  <p>Projected daily plan repeated for 7 days · kWh</p>
                 </div>
 
                 <span className="weekly-badge">
@@ -248,9 +308,9 @@ export default function Dashboard() {
 
               <div className="bar-chart-container" style={{ position: "relative" }}>
                 {loading ? (
-                  <p>Loading consumption data...</p>
-                ) : error ? (
-                  <p>Unable to calculate energy consumption.</p>
+                  <p>Loading backend plan...</p>
+                ) : !plan ? (
+                  <p>Backend forecast unavailable.</p>
                 ) : data.totalConsumption === 0 ? (
                   <p>No active device consumption yet.</p>
                 ) : (
@@ -299,7 +359,7 @@ export default function Dashboard() {
                       <Tooltip
                         formatter={value => [
                           `${Number(value).toFixed(4)} kWh`,
-                          "Consumption",
+                          "Planned energy",
                         ]}
                       />
 
@@ -377,8 +437,8 @@ export default function Dashboard() {
                 <div className="donut-chart">
                   {loading ? (
                     <p>Loading...</p>
-                  ) : error ? (
-                    <p>Category data unavailable.</p>
+                  ) : !plan ? (
+                    <p>Category forecast unavailable.</p>
                   ) : data.categoryData.length === 0 ? (
                     <p>No category data yet.</p>
                   ) : (
@@ -394,9 +454,9 @@ export default function Dashboard() {
                           cornerRadius={5}
                           stroke="none"
                         >
-                          {data.categoryData.map(item => (
+                          {data.categoryData.map((item, index) => (
                             <Cell
-                              key={item.name}
+                              key={`${item.name}-${index}`}
                               fill={item.color}
                             />
                           ))}
@@ -405,7 +465,7 @@ export default function Dashboard() {
                         <Tooltip
                           formatter={value => [
                             `${Number(value).toFixed(4)} kWh`,
-                            "Consumption",
+                            "Planned energy",
                           ]}
                         />
                       </PieChart>
@@ -414,10 +474,10 @@ export default function Dashboard() {
                 </div>
 
                 <div className="chart-legend">
-                  {!loading && !error &&
-                    data.categoryData.map(item => (
+                  {!loading && !!plan &&
+                    data.categoryData.map((item, index) => (
                       <div
-                        key={item.name}
+                        key={`${item.name}-${index}`}
                         className="legend-item"
                       >
                         <span

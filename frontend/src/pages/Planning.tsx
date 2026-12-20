@@ -1,26 +1,16 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { devicesApi, type UserDevice } from "../api/devicesApi";
-import { planningApi, type PlanningPreferences } from "../api/planningApi";
+import { planningApi, type PlanningPreferences, type OutageInterval } from "../api/planningApi";
 import {
   calculateBackendPlanning,
   type BackendPlanningInput,
   type BackendPlanningResult,
+  toBackendStrategy,
 } from "../api/planningCalculationApi";
 import { applyServerProfile, settingsApi } from "../api/settingsApi";
-import {
-  generatePlanningSchedule,
-  type PlanningResult,
-  type PlanningScenario,
-} from "./planningSchedule";
-import {
-  calculateOptimization,
-  type OptimizationMetrics,
-} from "./optimizationData";
-import {
-  loadPlanningSources,
-  type EnergySource,
-} from "./planningSources";
+import type { PlanningScenario } from "./planningSchedule";
+import type { OptimizationMetrics } from "./optimizationData";
 import {
   isTariffConfigured,
   tariffRateForHour,
@@ -101,44 +91,52 @@ function createProfilePaths(
   };
 }
 
-function supplyConsumption(
-  schedule: PlanningResult,
-  devices: UserDevice[]
-) {
-  const deviceById = new Map(
-    devices.map(device => [device.id, device])
-  );
-
+// Energy by tariff zone and source is derived ONLY from Backend slots.
+// A device may have both grid and battery minutes in the same hour.
+function supplyConsumption(result: BackendPlanningResult | null) {
   let dayKwh = 0;
   let nightKwh = 0;
   let backupKwh = 0;
-
-  for (const planned of schedule.devices) {
-    const device = deviceById.get(planned.id);
-
-    if (!device) continue;
-
-    for (const hour of HOURS) {
-      const slot = planned.slots[hour];
-      const minutes = planned.slotMinutes[hour] ?? 0;
-
-      if (slot === "idle" || minutes <= 0) continue;
-
-      const energy =
-        (device.power_watts * minutes) / 60000;
-
-      if (slot === "bat") {
-        backupKwh += energy;
-      } else if (slot === "night") {
-        nightKwh += energy;
-      } else if (slot === "day") {
-        dayKwh += energy;
-      }
+  for (const device of result?.schedule.devices ?? []) {
+    for (const slot of device.slots) {
+      if (slot.minutes <= 0 || slot.powerSourceType === "unscheduled") continue;
+      const kwh = device.powerWatts * slot.minutes / 60000;
+      if (slot.powerSourceType === "battery") backupKwh += kwh;
+      else if (slot.hour >= 23 || slot.hour < 7) nightKwh += kwh;
+      else dayKwh += kwh;
     }
   }
-
   return { dayKwh, nightKwh, backupKwh };
 }
+
+// A minute-based interval occupies every hour it intersects. The Backend
+// currently uses an hourly approximation too; the UI labels this explicitly.
+function coveredOutageHours(hours: number[], intervals: OutageInterval[]): number[] {
+  const result = new Set(hours);
+  for (const interval of intervals) {
+    const parse = (value: string) => {
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return null;
+      const [h, m] = value.split(":").map(Number);
+      return h * 60 + m;
+    };
+    const start = parse(interval.start);
+    const end = parse(interval.end);
+    if (start === null || end === null || start === end) continue;
+    const last = end <= start ? end + 1440 : end;
+    for (let h = Math.floor(start / 60); h * 60 < last; h++) {
+      result.add(h % 24);
+    }
+  }
+  return [...result].sort((a, b) => a - b);
+}
+
+const EMPTY_SCHEDULE: BackendPlanningResult["schedule"] = {
+  devices: [], hourly: [], unmetMinutes: 0, warnings: [],
+};
+const EMPTY_METRICS: OptimizationMetrics = {
+  costBefore: null, costAfter: null, peakBefore: null, peakAfter: null,
+  savings30Days: null, beforeLoad: [], afterLoad: [], warning: null,
+};
 
 function OptimizationPreview({
   metrics,
@@ -153,7 +151,7 @@ function OptimizationPreview({
   loadError,
 }: {
   metrics: OptimizationMetrics;
-  schedule: PlanningResult;
+  schedule: BackendPlanningResult | null;
   devices: UserDevice[];
   dayTariff: number | null;
   nightTariff: number | null;
@@ -199,10 +197,7 @@ function OptimizationPreview({
     chartMax
   );
 
-  const supply = supplyConsumption(
-    schedule,
-    devices
-  );
+  const supply = supplyConsumption(schedule);
 
   const totalKwh =
     supply.dayKwh +
@@ -404,7 +399,7 @@ function OptimizationPreview({
 
         <div className="card-box supply-card">
           <h2 className="card-heading centered">
-            Scheduled Energy by Time & Source (local estimate)
+            Scheduled Device Energy by Time & Source 
           </h2>
 
           <div
@@ -495,7 +490,7 @@ function SchedulePreview({
   onScenarioChange,
   powerUnit,
 }: {
-  result: PlanningResult;
+  result: BackendPlanningResult["schedule"];
   outageHours: number[];
   loading: boolean;
   loadError: string;
@@ -646,47 +641,32 @@ function SchedulePreview({
                       : ""
                   }`}
                 >
-                  {device.name}
+                  {device.title}
                 </div>
 
                 {HOURS.map(hour => {
-                  const slot =
-                    device.slots[hour] ?? "idle";
-
-                  const minutes =
-                    device.slotMinutes[hour] ?? 0;
-
-                  const className =
-                    slot !== "idle"
-                      ? `slot-cell slot-${slot}`
-                      : outageHours.includes(hour)
-                        ? "slot-cell slot-outage-idle"
-                        : "slot-cell slot-idle";
-
-                  const status =
-                    slot === "bat"
-                      ? "Backup power"
-                      : slot === "idle"
-                        ? "Off"
-                        : "Grid power";
-
+                  const slots = device.slots.filter(slot =>
+                    slot.hour === hour && slot.minutes > 0 &&
+                    slot.powerSourceType !== "unscheduled"
+                  );
+                  const gridMinutes = slots.filter(slot =>
+                    slot.powerSourceType === "grid"
+                  ).reduce((sum, slot) => sum + slot.minutes, 0);
+                  const batteryMinutes = slots.filter(slot =>
+                    slot.powerSourceType === "battery"
+                  ).reduce((sum, slot) => sum + slot.minutes, 0);
+                  const both = gridMinutes > 0 && batteryMinutes > 0;
+                  const slotKind = batteryMinutes > 0 ? "bat" :
+                    gridMinutes > 0 ? (hour >= 23 || hour < 7 ? "night" : "day") : "idle";
+                  const className = slotKind !== "idle" ? `slot-cell slot-${slotKind}` :
+                    outageHours.includes(hour) ? "slot-cell slot-outage-idle" : "slot-cell slot-idle";
                   return (
                     <div
                       key={`${device.id}-${hour}`}
                       className={className}
-                      title={`${device.name}, ${String(
-                        hour
-                      ).padStart(2, "0")}:00 — ${status}${
-                        minutes > 0
-                          ? ` (${minutes} min)`
-                          : ""
-                      }`}
+                      title={`${device.title}, ${String(hour).padStart(2, "0")}:00 — Grid: ${gridMinutes} min; Battery: ${batteryMinutes} min`}
                     >
-                      {slot === "bat"
-                        ? "BAT"
-                        : slot === "idle"
-                          ? ""
-                          : "ON"}
+                      {both ? "MIX" : batteryMinutes > 0 ? "BAT" : gridMinutes > 0 ? "ON" : ""}
                     </div>
                   );
                 })}
@@ -699,7 +679,7 @@ function SchedulePreview({
 
             {HOURS.map(hour => {
               const load =
-                result.hourlyLoadKw[hour] ?? 0;
+                result.hourly[hour]?.gridLoadKw ?? 0;
 
               return (
                 <div
@@ -729,7 +709,7 @@ function SchedulePreview({
           >
             {result.warnings.map(
               (warning, index) => (
-                <p key={index}>{warning}</p>
+                <p key={index}>{warning.message}</p>
               )
             )}
           </div>
@@ -741,10 +721,6 @@ function SchedulePreview({
 export default function Planning() {
   const [userDevices, setUserDevices] =
     useState<UserDevice[]>([]);
-
-  const [sources, setSources] = useState<EnergySource[]>([]);
-  const [sourcesLoading, setSourcesLoading] = useState(true);
-  const [sourcesError, setSourcesError] = useState("");
 
   const [devicesLoading, setDevicesLoading] =
     useState(true);
@@ -763,11 +739,14 @@ export default function Planning() {
   const [tariffType, setTariffType] = useState<TariffMode>("custom");
   const [baseRate, setBaseRate] = useState("");
   const [outageHours, setOutageHours] = useState<number[]>([]);
+  const [outageIntervals, setOutageIntervals] = useState<OutageInterval[]>([]);
 
   const [planningReady, setPlanningReady] = useState(false);
   const [planningError, setPlanningError] = useState("");
   const [planningSaving, setPlanningSaving] = useState(false);
   const lastSubmittedRef = useRef("");
+  // Track actual user edits: tariff changes must not rewrite outage_schedule.
+  const hourlyOutagesEditedRef = useRef(false);
   const saveVersionRef = useRef(0);
   const mountedRef = useRef(true);
   const [backendSnapshot, setBackendSnapshot] = useState<{
@@ -797,6 +776,7 @@ export default function Planning() {
           tariffType: saved.tariffType,
           baseRateUah: saved.baseRateUah,
           outageHours: saved.outageHours,
+          outageIntervals: saved.outageIntervals ?? [],
           scenario: saved.scenario,
         });
         setDayTariff(saved.dayTariff?.toString() ?? "");
@@ -804,6 +784,8 @@ export default function Planning() {
         setTariffType(saved.tariffType);
         setBaseRate(saved.baseRateUah?.toString() ?? "");
         setOutageHours(saved.outageHours);
+        setOutageIntervals(saved.outageIntervals ?? []);
+        hourlyOutagesEditedRef.current = false;
         setScenario(saved.scenario);
         setPlanningReady(true);
       })
@@ -848,27 +830,6 @@ export default function Planning() {
     };
   }, []);
 
-  // Use the same user-specific power sources as the Energy Sources page.
-  useEffect(() => {
-    let mounted = true;
-    loadPlanningSources()
-      .then(result => {
-        if (mounted) {
-          setSources(result);
-          setSourcesError("");
-        }
-      })
-      .catch(error => {
-        if (mounted) {
-          setSourcesError(error instanceof Error ? error.message : "Failed to load power sources.");
-        }
-      })
-      .finally(() => {
-        if (mounted) setSourcesLoading(false);
-      });
-    return () => { mounted = false; };
-  }, []);
-
   // Persist changes in the authenticated user's PostgreSQL row.
   // The API serializes updates to prevent older writes from overwriting newer ones.
   useEffect(() => {
@@ -879,6 +840,7 @@ export default function Planning() {
       tariffType,
       baseRateUah: parseTariff(baseRate),
       outageHours,
+      outageIntervals,
       scenario,
     };
     const serialized = JSON.stringify(current);
@@ -888,7 +850,9 @@ export default function Planning() {
     setPlanningSaving(true);
     setPlanningError("");
 
-    void planningApi.updatePreferences(current)
+    void planningApi.updatePreferences(current, {
+      includeOutageSchedule: hourlyOutagesEditedRef.current,
+    })
       .then(() => {
         if (!mountedRef.current || version !== saveVersionRef.current) return;
         setPlanningSaving(false);
@@ -899,7 +863,7 @@ export default function Planning() {
           ? error.message : "Unable to save planning settings.");
         setPlanningSaving(false);
       });
-  }, [planningReady, dayTariff, nightTariff, tariffType, baseRate, outageHours, scenario]);
+  }, [planningReady, dayTariff, nightTariff, tariffType, baseRate, outageHours, outageIntervals, scenario]);
 
   const parsedDayTariff =
     parseTariff(dayTariff);
@@ -918,75 +882,15 @@ export default function Planning() {
   const effectiveNightTariff = tariffRateForHour(1, tariffConfig);
   const tariffReady = isTariffConfigured(tariffConfig);
 
-   const schedule = useMemo(
-    () =>
-      generatePlanningSchedule(userDevices, {
-        dayTariff: parsedDayTariff,
-        nightTariff: parsedNightTariff,
-        tariffType,
-        baseRateUah: parsedBaseRate,
-        outageHours,
-        sources,
-        maxPowerKw: maxGridPowerKw,
-        scenario,
-      }),
-    [
-      userDevices,
-      parsedDayTariff,
-      parsedNightTariff,
-      tariffType,
-      parsedBaseRate,
-      outageHours,
-      sources,
-      maxGridPowerKw,
-      scenario,
-    ]
-  );
-
-  const overloadedHours = schedule.hourlyLoadKw
-    .map((load, hour) => ({ hour, load }))
-    .filter(({ load }) => load > maxGridPowerKw + 0.000001);
-
-  const optimization = useMemo(
-    () =>
-      calculateOptimization(userDevices, {
-        dayTariff: parsedDayTariff,
-        nightTariff: parsedNightTariff,
-        tariffType,
-        baseRateUah: parsedBaseRate,
-        outageHours,
-        sources,
-        maxPowerKw: maxGridPowerKw,
-        scenario,
-      }),
-    [
-      userDevices,
-      parsedDayTariff,
-      parsedNightTariff,
-      tariffType,
-      parsedBaseRate,
-      outageHours,
-      sources,
-      maxGridPowerKw,
-      scenario,
-    ]
-  );
-
-  // Only the Optimization tab uses Backend v1 for its load profiles/KPIs.
-  // The Schedule tab and the source breakdown remain local until the
-  // server supports minute-level outages and battery arbitrage.
+  // The backend owns all scheduling and optimization decisions. No local
+  // algorithm is used for Schedule, Optimization or the energy breakdown.
   const backendInput = useMemo<BackendPlanningInput>(() => ({
-    strategy:
-      scenario === "cost" ? "cost_minimization" :
-      scenario === "peak" ? "peak_reduction" : "balanced_load",
+    strategy: toBackendStrategy(scenario),
     gridLimitKw: maxGridPowerKw,
     tariffMode: tariffType,
-    ...(parsedBaseRate !== null
-      ? { baseTariffUahPerKwh: parsedBaseRate } : {}),
-    ...(parsedDayTariff !== null
-      ? { dayTariffUahPerKwh: parsedDayTariff } : {}),
-    ...(parsedNightTariff !== null
-      ? { nightTariffUahPerKwh: parsedNightTariff } : {}),
+    ...(parsedBaseRate !== null ? { baseTariffUahPerKwh: parsedBaseRate } : {}),
+    ...(parsedDayTariff !== null ? { dayTariffUahPerKwh: parsedDayTariff } : {}),
+    ...(parsedNightTariff !== null ? { nightTariffUahPerKwh: parsedNightTariff } : {}),
     daysHorizon: 30,
     persistSchedule: false,
   }), [scenario, maxGridPowerKw, tariffType,
@@ -997,24 +901,26 @@ export default function Planning() {
     // Recalculate after devices/outages/sources change too.
     devices: userDevices,
     outageHours,
-    sources,
+    outageIntervals,
   });
 
   useEffect(() => {
-    if (!planningReady || activeTab !== "optimization" ||
-        devicesLoading || sourcesLoading ||
-        devicesError || sourcesError ||
-        !userDevices.some(device => device.is_active)) {
+    if (!planningReady || devicesLoading || devicesError || planningSaving) {
       return;
     }
 
     const controller = new AbortController();
-    setBackendLoading(true);
-    setBackendError("");
 
     const timer = setTimeout(() => {
-      void calculateBackendPlanning(backendInput, controller.signal)
+      setBackendLoading(true);
+      setBackendError("");
+      void planningApi.waitForPendingWrites()
+        .then(() => {
+          if (controller.signal.aborted) return null;
+          return calculateBackendPlanning(backendInput, controller.signal);
+        })
         .then(response => {
+          if (!response) return;
           if (controller.signal.aborted) return;
           const hours = response.schedule?.hourly;
           if (!response.mathEngineReady || !Array.isArray(hours) ||
@@ -1042,32 +948,32 @@ export default function Planning() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [planningReady, activeTab, devicesLoading, sourcesLoading,
-      devicesError, sourcesError, backendRequestKey]);
+  }, [planningReady, devicesLoading, planningSaving,
+      devicesError, backendRequestKey, backendInput]);
 
-  const serverResponse = backendSnapshot?.key === backendRequestKey &&
-    activeTab === "optimization" ? backendSnapshot.response : null;
+  const serverResponse = backendSnapshot?.key === backendRequestKey
+    ? backendSnapshot.response : null;
 
-  const serverOptimization: OptimizationMetrics | null = serverResponse
-    ? {
-        beforeLoad: serverResponse.schedule.hourly.map(
-          hour => hour.baselineGridLoadKw),
-        afterLoad: serverResponse.schedule.hourly.map(
-          hour => hour.gridLoadKw),
-        costBefore: serverResponse.optimization.costBeforeUah,
-        costAfter: serverResponse.optimization.costAfterUah,
-        peakBefore: serverResponse.optimization.peakKwBefore,
-        peakAfter: serverResponse.optimization.peakKwAfter,
-        // In Backend v1 a zero savings estimate is not a verified outcome.
-        savings30Days: serverResponse.optimization.reason
-          ? null : serverResponse.optimization.savings30DaysUah,
-        warning: serverResponse.optimization.reason
-          ? `Backend v1 limitation: ${serverResponse.optimization.reason}`
-          : null,
-      }
-    : null;
+  const serverOptimization: OptimizationMetrics = serverResponse ? {
+    beforeLoad: serverResponse.schedule.hourly.map(hour => hour.baselineGridLoadKw),
+    afterLoad: serverResponse.schedule.hourly.map(hour => hour.gridLoadKw),
+    costBefore: serverResponse.optimization.effectiveCostBeforeUah,
+    costAfter: serverResponse.optimization.effectiveCostAfterUah,
+    peakBefore: serverResponse.optimization.peakKwBefore,
+    peakAfter: serverResponse.optimization.peakKwAfter,
+    savings30Days: serverResponse.optimization.savings30DaysUah,
+    warning: serverResponse.optimization.reason
+      ? `Savings estimate unavailable: ${serverResponse.optimization.reason}` : null,
+  } : EMPTY_METRICS;
+
+  const displayedOutageHours = coveredOutageHours(outageHours, outageIntervals);
+  const schedule = serverResponse?.schedule ?? EMPTY_SCHEDULE;
+  const overloadedHours = schedule.hourly.filter(point =>
+    point.gridLoadKw > maxGridPowerKw + 0.000001
+  ).map(point => ({ hour: point.hour, load: point.gridLoadKw }));
 
   function toggleOutage(hour: number) {
+    hourlyOutagesEditedRef.current = true;
     setOutageHours(current =>
       current.includes(hour)
         ? current.filter(
@@ -1190,7 +1096,7 @@ export default function Planning() {
               <div style={{ color: "#FAD703", marginTop: 8 }}>
                 {schedule.warnings.map((warning, index) => (
                   <p key={index} style={{ margin: "4px 0" }}>
-                    {warning}
+                    {warning.message}
                   </p>
                 ))}
               </div>
@@ -1199,26 +1105,26 @@ export default function Planning() {
 
           {activeTab === "optimization" && (
             <div className="plan-subview is-active">
-              <p role="status" style={{
-                color: "#C6C6C6", fontSize: 12, margin: "0 0 12px 0",
-              }}>
-                {serverOptimization
-                  ? "Load profiles and optimization KPIs: Backend v1. The source breakdown and Schedule tab are local estimates."
-                  : backendLoading
-                    ? "Checking Backend v1; showing local calculations until the response is ready."
-                    : `Load profiles and optimization KPIs: local calculation (fallback).${backendError ? ` Backend: ${backendError}` : ""}`}
-              </p>
+              {(backendLoading || planningSaving || backendError) && (
+                <p role="status" style={{
+                  color: "#C6C6C6", fontSize: 12, margin: "0 0 12px 0",
+                }}>
+                  {backendLoading || planningSaving
+                    ? "Calculating schedule..."
+                    : `Unable to calculate schedule: ${backendError}`}
+                </p>
+              )}
               <OptimizationPreview
-                metrics={serverOptimization ?? optimization}
-                schedule={schedule}
+                metrics={serverOptimization}
+                schedule={serverResponse}
                 devices={userDevices}
                 dayTariff={effectiveDayTariff}
                 nightTariff={effectiveNightTariff}
                 tariffType={tariffType}
                 maxGridPowerKw={maxGridPowerKw}
                 preferences={preferences}
-                loading={devicesLoading || sourcesLoading}
-                loadError={devicesError || sourcesError}
+                loading={devicesLoading || planningSaving || backendLoading}
+                loadError={devicesError || backendError || (!serverResponse ? "No backend plan available." : "")}
               />
             </div>
           )}
@@ -1227,9 +1133,9 @@ export default function Planning() {
             <div className="plan-subview is-active">
               <SchedulePreview
                 result={schedule}
-                outageHours={outageHours}
-                loading={devicesLoading || sourcesLoading}
-                loadError={devicesError || sourcesError}
+                outageHours={displayedOutageHours}
+                loading={devicesLoading || planningSaving || backendLoading}
+                loadError={devicesError || backendError || (!serverResponse ? "No backend plan available." : "")}
                 scenario={scenario}
                 onScenarioChange={setScenario}
                 powerUnit={preferences.powerUnit}
@@ -1368,9 +1274,8 @@ export default function Planning() {
                   </div>
 
                   <div className="subcard-box tariff-note">
-                    The optimization algorithm automatically uses
-                    configured tariff mode to shift flexible appliances
-                    toward cheaper available hours. Estimates use the same rates in Analytics.
+                    Backend calculates the plan from your saved outage schedule and tariffs.
+                    Minute-based intervals are conservatively approximated to hours.
                   </div>
                 </div>
 
@@ -1384,6 +1289,22 @@ export default function Planning() {
                       Click on time slots to add or edit
                       power outage periods
                     </p>
+                    {outageIntervals.length > 0 && (
+                      <p role="note" style={{
+                        marginTop: 12,
+                        padding: "10px 12px",
+                        borderRadius: 8,
+                        background: "#3B3838",
+                        color: "#FAD703",
+                        fontSize: 12,
+                      }}>
+                        Saved minute-level outages (read-only):{" "}
+                        {outageIntervals.map(interval =>
+                          `${interval.start}–${interval.end}`
+                        ).join(", ")}. They are preserved but cannot be edited in the hourly grid.
+                        The calculation currently treats any affected hour as an outage.
+                      </p>
+                    )}
                   </div>
 
                   <div className="outages-grid">
