@@ -8,6 +8,7 @@ import { localizeMessages } from './utils/i18n';
 import authRoutes from './routes/auth.routes';
 import dashboardRoutes from './routes/dashboard.routes';
 import deviceRoutes from './routes/device.routes';
+import planningRoutes from './routes/planning.routes';
 import sourceRoutes from './routes/source.routes';
 
 export function createApp() {
@@ -31,6 +32,7 @@ export function createApp() {
   app.use('/api/auth', authRoutes);
   app.use('/api/devices', deviceRoutes);
   app.use('/api/dashboard', dashboardRoutes);
+  app.use('/api/planning', planningRoutes);
   app.use('/api/sources', sourceRoutes);
 
   app.use(notFoundHandler);
