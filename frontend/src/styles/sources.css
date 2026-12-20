@@ -26,30 +26,37 @@
   margin: 0 auto;
 }
 
+
 .sources-page-heading {
   width: 100%;
   margin-bottom: 55px;
-  transform: translateY(20px);
+  transform: translateY(40px);
 }
 
 .sources-page-heading h1 {
   margin: 0;
-  font-size: 24px;
+  font-size: 25px;
   font-weight: 700;
   line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: #ffffff;
 }
+
 
 .sources-page-heading p {
   margin: 8px 0 0;
-  color: #bdb8b8;
-  font-size: 13px;
+  max-width: 700px;
+  font-size: 14px;
   font-weight: 400;
-  line-height: 1.5;
+  line-height: 1.35;
+  color: #d4d4d4;
 }
+
 
 .sources-toolbar {
   display: flex;
   justify-content: flex-end;
+  margin-top: 100px;
   margin-bottom: 30px;
 }
 

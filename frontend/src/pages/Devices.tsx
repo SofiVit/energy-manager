@@ -342,7 +342,7 @@ export default function Devices() {
           {/* PAGE TITLE */}
 
           <div className="devices-page-title">
-            <h1>Devices — Device Management</h1>
+            <h1>Device Management</h1>
             <p>
               Manage your devices, monitor their power consumption,
               and organize energy usage efficiently.

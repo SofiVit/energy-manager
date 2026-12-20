@@ -142,6 +142,7 @@ function parseHourValue(val: unknown): number | null {
 
 function extractOutageHours(rawSchedule: unknown): number[] {
   if (!Array.isArray(rawSchedule)) return [];
+
   const hours = new Set<number>();
 
   for (const item of rawSchedule) {

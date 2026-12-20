@@ -67,7 +67,7 @@
 
 .planning-page .top-bar,
 .planning-page .page-view {
-  max-width: 1100px;
+  max-width: 1080px;
   margin-left: auto;
   margin-right: auto;
 }
@@ -79,6 +79,7 @@
   padding: 8px 18px;
   border-radius: 999px;
   background: var(--pill-surface);
+  transform: translateY(15px);
 }
 
 .planning-page .algo-text {
@@ -100,7 +101,7 @@
 
 .planning-page .page-title {
   margin: 0;
-  font-size: 26px;
+  font-size: 25px;
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: -0.02em;
@@ -126,7 +127,7 @@
 
 .planning-page .card-heading {
   margin: 0;
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 700;
   line-height: 1.3;
   color: var(--text-primary);
@@ -236,7 +237,7 @@
 
 .planning-page .kpi-card {
   min-width: 0;
-  height: 76px;
+  height: 74px;
   padding: 12px 20px;
   display: flex;
   flex-direction: column;
@@ -274,7 +275,7 @@
 
 .planning-page .wave-card {
   min-width: 0;
-  height: 471px;
+  height: 455px;
   padding: 22px;
   display: flex;
   flex-direction: column;
@@ -397,7 +398,7 @@
 
 .planning-page .supply-card {
   min-width: 0;
-  height: 471px;
+  height: 455px;
   padding: 22px;
   display: flex;
   flex-direction: column;
@@ -485,7 +486,7 @@
 
 .planning-page .scenario-title {
   margin: 2px 0 0;
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 700;
 }
 
@@ -498,7 +499,7 @@
 
 .planning-page .schedule-card {
   width: 100%;
-  height: 418px;
+  height: 406px;
   margin-top: 18px;
   padding: 24px;
   display: flex;
@@ -555,14 +556,15 @@
 .planning-page .schedule-matrix-scroller {
   overflow-x: auto;
   max-width: 100%;
-  padding-bottom: 6px;
+  padding-bottom: 0;
 }
 
 .planning-page .schedule-matrix {
   display: grid;
-  min-width: 1188px;
-  grid-template-columns: 175px repeat(24, minmax(0, 1fr));
-  column-gap: 6px;
+  width: 100%;
+  min-width: 0;
+  grid-template-columns: 125px repeat(24, minmax(0, 1fr));
+  column-gap: 4px;
   row-gap: 8px;
   align-items: center;
   user-select: none;
@@ -598,7 +600,8 @@
   padding-bottom: 6px;
   border-bottom: 1px solid rgba(82, 78, 78, 0.7);
   color: var(--text-primary);
-  font-size: 12px;
+  min-width: 0;
+  font-size: 11px;
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -611,6 +614,7 @@
 }
 
 .planning-page .slot-cell {
+  min-width: 0;
   height: 28px;
   border-radius: 7px;
   display: flex;
@@ -670,7 +674,7 @@
 
 .planning-page .tariffs-card,
 .planning-page .outages-card {
-  height: 530px;
+  height: 514px;
   padding: 30px;
   display: flex;
   flex-direction: column;

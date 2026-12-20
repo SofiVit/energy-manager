@@ -124,7 +124,7 @@ export default function Settings() {
     <main className="settings-page">
       <div className="em-settings-wrapper">
         <header className="em-settings-header">
-          <h1>Settings — General Settings &amp; Account</h1>
+          <h1>General Settings &amp; Account</h1>
           <p>Manage your profile, system preferences, and power limits.</p>
         </header>
 

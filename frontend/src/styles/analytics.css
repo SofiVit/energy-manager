@@ -16,17 +16,20 @@
   font-family: "Montserrat", Arial, sans-serif;
 }
 
+
 /* PAGE HEADER */
 
 .analytics-page .em-analytics-header {
   margin-bottom: 20px;
+   margin-left: 40px;
+  transform: translateY(-5px);
 }
 
 .analytics-page .em-analytics-header h1 {
   margin: 0;
   color: #ffffff;
-  font-size: 26px;
-  line-height: 1.25;
+  font-size: 25px;
+  line-height: 1.2;
   font-weight: 700;
   letter-spacing: -0.02em;
 }
@@ -35,8 +38,9 @@
   margin: 8px 0 0;
   color: #d4d4d4;
   font-size: 14px;
-  line-height: 1.5;
+  line-height: 1.35;
 }
+
 
 /* MAIN GRID */
 

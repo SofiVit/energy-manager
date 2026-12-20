@@ -3,6 +3,7 @@ import { authenticateToken, type AuthRequest } from '../middleware/auth.middlewa
 import { PlanningCalculateSchema } from '../schemas/planning.schemas';
 import { calculatePlanningForUser } from '../services/planning.service';
 
+
 export const planningRouter = Router();
 
 planningRouter.post(

@@ -279,13 +279,16 @@ export default function Sources() {
       <main className="sources-main">
         <section className="sources-content">
           <div className="sources-page-heading">
-            <h1>Sources — Power Source Management</h1>
-            <p>
-              Manage your power sources, monitor their capacity,
-              and organize backup power for your devices.
-              Click the yellow button to add a new power source,
-              or use the icons on each card to edit or delete it.
-            </p>
+            <h1>Power Source Management</h1>
+            
+<p>
+  Manage your power sources, monitor their capacity, and organize backup power for your devices.
+  <br />
+   Click the yellow button to add a new power source, or use
+  <br />
+   the icons on each card to edit or delete it.
+</p>
+
           </div>
 
           <div className="sources-toolbar">
