@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 
 export const EN: Record<string, string> = {
-    'Тип тарифу має бути custom, single, dual або triple':
+  'Тип тарифу має бути custom, single, dual або triple':
     'Tariff type must be custom, single, dual or triple',
   'Некоректний алгоритм оптимізації':
     'Invalid optimization algorithm',
@@ -173,6 +173,12 @@ export const EN: Record<string, string> = {
     'Category ID must be a positive integer',
   'Ідентифікатор пресета має бути додатним цілим числом':
     'Preset ID must be a positive integer',
+  'Неполный объём выполнения между Baseline и Optimized: экономия за 30 дней скрыта.':
+    'Incomplete execution volume between Baseline and Optimized: 30-day savings are hidden.',
+  'Incomplete execution volume between Baseline and Optimized: savings are hidden.':
+    'Incomplete execution volume between Baseline and Optimized: savings are hidden.',
+  'Different remaining battery charge between Baseline and Optimized: savings comparison is invalid.':
+    'Different remaining battery charge between Baseline and Optimized: savings comparison is invalid.',
 };
 
 const translate = (text: unknown): unknown => (typeof text === 'string' ? (EN[text] ?? text) : text);
@@ -188,7 +194,10 @@ export const localizeMessages: RequestHandler = (req, res, next) => {
     const out = { ...body };
     if ('message' in out) out.message = translate(out.message);
     if (Array.isArray(out.errors)) {
-      out.errors = out.errors.map((e: { message?: unknown }) => ({ ...e, message: translate(e.message) }));
+      out.errors = out.errors.map((e: { message?: unknown }) => ({
+        ...e,
+        message: translate(e.message),
+      }));
     }
     return json(out);
   };

@@ -1,6 +1,6 @@
 import {
   chargeBatteriesFromGrid,
-  dischargeBatteriesForMinutes,
+  dischargeBatteriesForDeviceSlot,
   type BatteryRuntimeState,
 } from './energyCalculator';
 import { calculateElectricityCostRaw, type TariffType } from './tariffCalculator';
@@ -16,8 +16,8 @@ export interface ApplianceTask {
   isShiftable?: boolean;
   operatingMode?: OperatingMode;
   allowBackupPower?: boolean;
-  priority: number; // 1 = highest, 5 = lowest
-  fixedHours?: number[]; // для continuous (если не задано — по умолчанию [0..23])
+  priority: number;
+  fixedHours?: number[];
 }
 
 export interface DeviceSlot {
@@ -49,6 +49,7 @@ export interface SchedulerWarning {
     | 'POWER_LIMIT_EXCEEDED'
     | 'GRID_UNAVAILABLE'
     | 'INSUFFICIENT_BATTERY'
+    | 'INSUFFICIENT_OUTPUT_POWER'
     | 'UNSCHEDULED_DEVICE'
     | 'INSUFFICIENT_CHARGING_TIME';
   message: string;
@@ -71,6 +72,7 @@ export interface SmartScheduleResult {
   devices: ScheduledDeviceOutput[];
   unmetMinutes: number;
   totalCostRawUah: number;
+  chargingCostRawUah: number;
   warnings: SchedulerWarning[];
 }
 
@@ -116,6 +118,7 @@ export function generateSmartSchedule(
   const hourBatteryChargeWh = Array.from({ length: 24 }, () => 0);
   const hourBatteryDischargeWh = Array.from({ length: 24 }, () => 0);
   const hourDevices = Array.from({ length: 24 }, () => new Set<string>());
+  const usedWattsByHour = Array.from({ length: 24 }, () => new Map<string, number>());
 
   const deviceMap = new Map<string, ScheduledDeviceOutput>();
   for (const t of tasks) {
@@ -153,10 +156,8 @@ export function generateSmartSchedule(
     }
   };
 
-  // 1. Continuous устройства
   for (const task of sortedTasks) {
-    const mode = normalizeMode(task);
-    if (mode !== 'continuous') continue;
+    if (normalizeMode(task) !== 'continuous') continue;
 
     const hours =
       task.fixedHours && task.fixedHours.length > 0
@@ -169,59 +170,69 @@ export function generateSmartSchedule(
     for (const h of hours) {
       if (remainingMinutes <= 0) break;
       const chunkMin = Math.min(60, remainingMinutes);
-      const chunkWh = (task.powerWatts * chunkMin) / 60;
       const isOutage = outageSet.has(h);
 
       if (!isOutage && hourGridKw[h]! + taskKw <= maxPowerLimitKw + 1e-6) {
         hourGridKw[h] = Number((hourGridKw[h]! + taskKw).toFixed(4));
         addSlot(task.id, task.title, h, chunkMin, 'grid', null);
         remainingMinutes -= chunkMin;
-      } else if (task.allowBackupPower && batteries.length > 0) {
-        const res = dischargeBatteriesForMinutes(batteries, chunkWh, true);
-        if (res.suppliedWh > 0) {
-          const suppliedMin = Math.min(
-            chunkMin,
-            Math.round((res.suppliedWh / chunkWh) * chunkMin),
-          );
+        continue;
+      }
+
+      if (batteries.length > 0) {
+        const res = dischargeBatteriesForDeviceSlot(batteries, usedWattsByHour[h]!, {
+          devicePowerWatts: task.powerWatts,
+          durationMinutes: chunkMin,
+          allowBackupPower: Boolean(task.allowBackupPower),
+        });
+
+        if (res.suppliedMinutes > 0) {
           hourBatteryDischargeWh[h] = Number(
             (hourBatteryDischargeWh[h]! + res.suppliedWh).toFixed(2),
           );
           const primarySourceId = res.allocations[0]?.sourceId ?? null;
-          if (suppliedMin > 0) {
-            addSlot(task.id, task.title, h, suppliedMin, 'battery', primarySourceId);
-          }
-          const lostMin = chunkMin - suppliedMin;
-          remainingMinutes -= chunkMin;
-          if (lostMin > 0) {
-            deviceMap.get(task.id)!.unmetMinutes += lostMin;
+          addSlot(task.id, task.title, h, res.suppliedMinutes, 'battery', primarySourceId);
+        }
+
+        remainingMinutes -= chunkMin;
+
+        if (res.unmetMinutes > 0) {
+          deviceMap.get(task.id)!.unmetMinutes += res.unmetMinutes;
+          addSlot(task.id, task.title, h, res.unmetMinutes, 'unscheduled', null);
+
+          if (res.reason === 'INSUFFICIENT_OUTPUT_POWER') {
+            warnings.push({
+              code: 'INSUFFICIENT_OUTPUT_POWER',
+              message: `Insufficient battery output power for "${task.title}" (${task.powerWatts} W) at hour ${h}:00.`,
+              hour: h,
+            });
+          } else if (res.reason === 'BACKUP_DISABLED') {
+            warnings.push({
+              code: isOutage ? 'GRID_UNAVAILABLE' : 'POWER_LIMIT_EXCEEDED',
+              message: `Backup power disabled for "${task.title}" at hour ${h}:00 (${res.unmetMinutes} min unmet).`,
+              hour: h,
+            });
+          } else {
             warnings.push({
               code: 'INSUFFICIENT_BATTERY',
-              message: `Недостаточно заряда батареи для "${task.title}" на ${lostMin} мин.`,
+              message: `Insufficient battery energy for "${task.title}" at hour ${h}:00 (${res.unmetMinutes} min unmet).`,
               hour: h,
             });
           }
-        } else {
-          remainingMinutes -= chunkMin;
-          deviceMap.get(task.id)!.unmetMinutes += chunkMin;
-          warnings.push({
-            code: isOutage ? 'GRID_UNAVAILABLE' : 'POWER_LIMIT_EXCEEDED',
-            message: `Прибор "${task.title}" прерван на ${chunkMin} мин (нет сети/резерва).`,
-            hour: h,
-          });
         }
       } else {
         remainingMinutes -= chunkMin;
         deviceMap.get(task.id)!.unmetMinutes += chunkMin;
+        addSlot(task.id, task.title, h, chunkMin, 'unscheduled', null);
         warnings.push({
           code: isOutage ? 'GRID_UNAVAILABLE' : 'POWER_LIMIT_EXCEEDED',
-          message: `Прибор "${task.title}" не обеспечен питанием на ${chunkMin} мин.`,
+          message: `Device "${task.title}" could not run for ${chunkMin} min at hour ${h}:00.`,
           hour: h,
         });
       }
     }
   }
 
-  // 2. Scheduled устройства
   for (const task of sortedTasks) {
     if (normalizeMode(task) !== 'scheduled') continue;
 
@@ -247,8 +258,7 @@ export function generateSmartSchedule(
           ok = false;
           break;
         }
-        const mins =
-          i === totalBlocks - 1 ? ((task.durationMinutes - 1) % 60) + 1 : 60;
+        const mins = i === totalBlocks - 1 ? ((task.durationMinutes - 1) % 60) + 1 : 60;
         const kwh = (task.powerWatts * mins) / 60000;
         costScore += calculateElectricityCostRaw({
           energyKWh: kwh,
@@ -281,7 +291,7 @@ export function generateSmartSchedule(
       deviceMap.get(task.id)!.unmetMinutes += task.durationMinutes;
       warnings.push({
         code: 'UNSCHEDULED_DEVICE',
-        message: `Не удалось разместить "${task.title}" (${task.durationMinutes} мин) в рамках лимита и отключений.`,
+        message: `Could not schedule "${task.title}" (${task.durationMinutes} min) within grid limit and outages.`,
       });
       continue;
     }
@@ -297,7 +307,6 @@ export function generateSmartSchedule(
     }
   }
 
-  // 3. Flexible устройства
   for (const task of sortedTasks) {
     if (normalizeMode(task) !== 'flexible') continue;
 
@@ -350,13 +359,12 @@ export function generateSmartSchedule(
       deviceMap.get(task.id)!.unmetMinutes += remainingMinutes;
       warnings.push({
         code: 'UNSCHEDULED_DEVICE',
-        message: `Для "${task.title}" осталось ${remainingMinutes} незапланированных минут.`,
+        message: `Device "${task.title}" has ${remainingMinutes} unscheduled minutes remaining.`,
       });
     }
   }
 
-  // 4. Зарядка батарей от сети
-  let totalChargingCostRawUah = 0;
+  let chargingCostRawUah = 0;
   if (options.enableBatteryCharging !== false && batteries.length > 0) {
     const hoursOrder = Array.from({ length: 24 }, (_, h) => h)
       .filter((h) => !outageSet.has(h))
@@ -402,12 +410,12 @@ export function generateSmartSchedule(
         hourBatteryChargeWh[h] = Number(
           (hourBatteryChargeWh[h]! + charged.totalChargeWh).toFixed(2),
         );
-        totalChargingCostRawUah += charged.totalChargingCostRawUah;
+        chargingCostRawUah += charged.totalChargingCostRawUah;
       }
     }
   }
 
-  let totalCostRawUah = totalChargingCostRawUah;
+  let gridCostRawUah = 0;
   const hourly: HourlyLoadPoint[] = Array.from({ length: 24 }, (_, hour) => {
     const gridKw = outageSet.has(hour) ? 0 : Number(hourGridKw[hour]!.toFixed(2));
     const costRaw = calculateElectricityCostRaw({
@@ -418,7 +426,7 @@ export function generateSmartSchedule(
       dayRateUah: options.dayRateUah,
       nightRateUah: options.nightRateUah,
     });
-    totalCostRawUah += costRaw;
+    gridCostRawUah += costRaw;
 
     const dischargeWh = hourBatteryDischargeWh[hour]!;
     const totalPowerKw = Number((gridKw + dischargeWh / 1000).toFixed(2));
@@ -434,6 +442,7 @@ export function generateSmartSchedule(
     };
   });
 
+  const totalCostRawUah = Number((gridCostRawUah + chargingCostRawUah).toFixed(4));
   const devices = Array.from(deviceMap.values());
   const unmetMinutes = devices.reduce((sum, d) => sum + d.unmetMinutes, 0);
 
@@ -443,6 +452,7 @@ export function generateSmartSchedule(
       devices,
       unmetMinutes,
       totalCostRawUah,
+      chargingCostRawUah: Number(chargingCostRawUah.toFixed(4)),
       warnings,
     };
   }
