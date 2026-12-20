@@ -71,7 +71,7 @@ export function generateBaselineSchedule(
     }
   };
 
-  // 1. Continuous: фиксированные часы или последовательно с 00:00, при отключении/лимите — батарея
+  // 1. Continuous: фіксовані години або послідовно з 00:00, при відключенні/ліміті — батарея
   for (const task of sortedTasks) {
     if (normalizeMode(task) !== 'continuous') continue;
 
@@ -149,7 +149,7 @@ export function generateBaselineSchedule(
     }
   }
 
-  // 2. Scheduled: первый подходящий непрерывный блок без выбора по тарифам/пикам
+  // 2. Scheduled: перший підходящий безперервний блок без оптимізації тарифів/піків
   for (const task of sortedTasks) {
     if (normalizeMode(task) !== 'scheduled') continue;
 
@@ -192,23 +192,19 @@ export function generateBaselineSchedule(
     }
   }
 
-  // 3. Flexible: последовательно по доступным часам 0..23 без сортировки по тарифу/нагрузке
+  // 3. Flexible: послідовно по годинах з фізичною перевіркою миттєвої потужності
   for (const task of sortedTasks) {
     if (normalizeMode(task) !== 'flexible') continue;
 
     let remainingMinutes = task.durationMinutes;
+    const taskKw = task.powerWatts / 1000;
 
     for (let h = 0; h < 24; h++) {
       if (remainingMinutes <= 0) break;
       if (outageSet.has(h)) continue;
+      if (hourGridKw[h]! + taskKw > maxPowerLimitKw + 1e-6) continue;
 
-      const availKw = maxPowerLimitKw - hourGridKw[h]!;
-      if (availKw <= 0.001) continue;
-
-      const maxFitMinutes = Math.floor((availKw * 1000 * 60) / task.powerWatts);
-      const mins = Math.min(60, remainingMinutes, maxFitMinutes);
-      if (mins <= 0) continue;
-
+      const mins = Math.min(60, remainingMinutes);
       const kw = (task.powerWatts * (mins / 60)) / 1000;
       hourGridKw[h] = Number((hourGridKw[h]! + kw).toFixed(4));
       addSlot(task.id, task.title, h, mins, 'grid', null);

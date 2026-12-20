@@ -5,19 +5,23 @@ import {
 } from './energyCalculator';
 import { calculateElectricityCostRaw, type TariffType } from './tariffCalculator';
 
+export type PlanningStrategy =
+  | 'cost_minimization'
+  | 'peak_reduction'
+  | 'balanced_load';
+
 export type OperatingMode = 'continuous' | 'scheduled' | 'flexible';
-export type PlanningStrategy = 'cost_minimization' | 'peak_reduction' | 'balanced_load';
 
 export interface ApplianceTask {
   id: string;
   title: string;
   powerWatts: number;
   durationMinutes: number;
-  isShiftable?: boolean;
   operatingMode?: OperatingMode;
+  isShiftable?: boolean;
+  fixedHours?: number[];
   allowBackupPower?: boolean;
   priority: number;
-  fixedHours?: number[];
 }
 
 export interface DeviceSlot {
@@ -45,13 +49,7 @@ export interface HourlyLoadPoint {
 }
 
 export interface SchedulerWarning {
-  code:
-    | 'POWER_LIMIT_EXCEEDED'
-    | 'GRID_UNAVAILABLE'
-    | 'INSUFFICIENT_BATTERY'
-    | 'INSUFFICIENT_OUTPUT_POWER'
-    | 'UNSCHEDULED_DEVICE'
-    | 'INSUFFICIENT_CHARGING_TIME';
+  code: string;
   message: string;
   hour?: number;
 }
@@ -84,39 +82,21 @@ function normalizeMode(task: ApplianceTask): OperatingMode {
 export function generateSmartSchedule(
   tasks: ApplianceTask[],
   maxPowerLimitKw: number,
-  strategyOrEconomy?: PlanningStrategy | boolean,
-  options?: SmartScheduleOptions,
-): HourlyLoadPoint[];
-export function generateSmartSchedule(
-  tasks: ApplianceTask[],
-  maxPowerLimitKw: number,
-  strategyOrEconomy: PlanningStrategy | boolean,
-  options: SmartScheduleOptions,
-  detailed: true,
-): SmartScheduleResult;
-export function generateSmartSchedule(
-  tasks: ApplianceTask[],
-  maxPowerLimitKw: number,
-  strategyOrEconomy: PlanningStrategy | boolean = 'cost_minimization',
+  strategy: PlanningStrategy,
   options: SmartScheduleOptions = {},
-  detailed?: true,
-): HourlyLoadPoint[] | SmartScheduleResult {
-  const strategy: PlanningStrategy =
-    typeof strategyOrEconomy === 'boolean'
-      ? strategyOrEconomy
-        ? 'cost_minimization'
-        : 'peak_reduction'
-      : strategyOrEconomy;
-
+  _preferBatteryDuringOutage = true,
+): SmartScheduleResult {
   const outageSet = new Set(options.outageHours ?? []);
-  const tariffType = options.tariffType ?? 'single';
+  const tariffType: TariffType = options.tariffType ?? 'single';
   const baseRateUah = options.baseRateUah ?? 4.32;
+  const chargeEfficiency = options.chargeEfficiency ?? 0.9;
+  const enableBatteryCharging = options.enableBatteryCharging ?? true;
   const batteries = options.batteries ?? [];
   const warnings: SchedulerWarning[] = [];
 
   const hourGridKw = Array.from({ length: 24 }, () => 0);
-  const hourBatteryChargeWh = Array.from({ length: 24 }, () => 0);
   const hourBatteryDischargeWh = Array.from({ length: 24 }, () => 0);
+  const hourBatteryChargeWh = Array.from({ length: 24 }, () => 0);
   const hourDevices = Array.from({ length: 24 }, () => new Set<string>());
   const usedWattsByHour = Array.from({ length: 24 }, () => new Map<string, number>());
 
@@ -144,7 +124,10 @@ export function generateSmartSchedule(
   ) => {
     const out = deviceMap.get(taskId)!;
     const existing = out.slots.find(
-      (s) => s.hour === hour && s.powerSourceType === powerSourceType && s.sourceId === sourceId,
+      (s) =>
+        s.hour === hour &&
+        s.powerSourceType === powerSourceType &&
+        s.sourceId === sourceId,
     );
     if (existing) {
       existing.minutes += minutes;
@@ -156,6 +139,7 @@ export function generateSmartSchedule(
     }
   };
 
+  // 1. Continuous: фіксовані години або послідовно з 00:00, при відключенні/ліміті — батарея
   for (const task of sortedTasks) {
     if (normalizeMode(task) !== 'continuous') continue;
 
@@ -233,43 +217,37 @@ export function generateSmartSchedule(
     }
   }
 
+  // 2. Scheduled: безперервний блок залежно від стратегії
   for (const task of sortedTasks) {
     if (normalizeMode(task) !== 'scheduled') continue;
 
     const taskKw = task.powerWatts / 1000;
     const totalBlocks = Math.max(1, Math.ceil(task.durationMinutes / 60));
+
     let bestStart = -1;
-    let bestScore = Infinity;
+    let bestScore = Number.POSITIVE_INFINITY;
 
     for (let start = 0; start < 24; start++) {
       let ok = true;
       let costScore = 0;
-      let peakAfter = 0;
-      let sumLoad = 0;
+      let peakScore = 0;
 
       for (let i = 0; i < totalBlocks; i++) {
         const h = (start + i) % 24;
-        if (outageSet.has(h)) {
+        if (outageSet.has(h) || hourGridKw[h]! + taskKw > maxPowerLimitKw + 1e-6) {
           ok = false;
           break;
         }
-        const nextKw = hourGridKw[h]! + taskKw;
-        if (nextKw > maxPowerLimitKw + 1e-6) {
-          ok = false;
-          break;
-        }
-        const mins = i === totalBlocks - 1 ? ((task.durationMinutes - 1) % 60) + 1 : 60;
-        const kwh = (task.powerWatts * mins) / 60000;
-        costScore += calculateElectricityCostRaw({
-          energyKWh: kwh,
+        const rate = calculateElectricityCostRaw({
+          energyKWh: taskKw,
           tariffType,
           baseRateUah,
           hourOfDay: h,
           dayRateUah: options.dayRateUah,
           nightRateUah: options.nightRateUah,
         });
-        peakAfter = Math.max(peakAfter, nextKw);
-        sumLoad += nextKw;
+        costScore += rate;
+        peakScore = Math.max(peakScore, hourGridKw[h]! + taskKw);
       }
 
       if (!ok) continue;
@@ -278,8 +256,8 @@ export function generateSmartSchedule(
         strategy === 'cost_minimization'
           ? costScore
           : strategy === 'peak_reduction'
-            ? peakAfter * 100 + costScore * 0.01
-            : sumLoad / totalBlocks + peakAfter * 0.5;
+            ? peakScore * 1000 + costScore
+            : peakScore * 100 + costScore;
 
       if (score < bestScore) {
         bestScore = score;
@@ -307,10 +285,13 @@ export function generateSmartSchedule(
     }
   }
 
+  // 3. Flexible: фізичний ліміт потужності мережі + тариф як tie-breaker
   for (const task of sortedTasks) {
     if (normalizeMode(task) !== 'flexible') continue;
 
     let remainingMinutes = task.durationMinutes;
+    const taskKw = task.powerWatts / 1000;
+
     const candidateHours = Array.from({ length: 24 }, (_, h) => h)
       .filter((h) => !outageSet.has(h))
       .sort((a, b) => {
@@ -334,21 +315,14 @@ export function generateSmartSchedule(
         if (strategy === 'cost_minimization') {
           return rateA - rateB || hourGridKw[a]! - hourGridKw[b]!;
         }
-        if (strategy === 'peak_reduction') {
-          return hourGridKw[a]! - hourGridKw[b]! || rateA - rateB;
-        }
-        return hourGridKw[a]! - hourGridKw[b]!;
+        return hourGridKw[a]! - hourGridKw[b]! || rateA - rateB;
       });
 
     for (const h of candidateHours) {
       if (remainingMinutes <= 0) break;
-      const availKw = maxPowerLimitKw - hourGridKw[h]!;
-      if (availKw <= 0.001) continue;
+      if (hourGridKw[h]! + taskKw > maxPowerLimitKw + 1e-6) continue;
 
-      const maxFitMinutes = Math.floor((availKw * 1000 * 60) / task.powerWatts);
-      const mins = Math.min(60, remainingMinutes, maxFitMinutes);
-      if (mins <= 0) continue;
-
+      const mins = Math.min(60, remainingMinutes);
       const kw = (task.powerWatts * (mins / 60)) / 1000;
       hourGridKw[h] = Number((hourGridKw[h]! + kw).toFixed(4));
       addSlot(task.id, task.title, h, mins, 'grid', null);
@@ -364,9 +338,10 @@ export function generateSmartSchedule(
     }
   }
 
+  // 4. Заряджання батарей з мережі у вільні години без відключень
   let chargingCostRawUah = 0;
-  if (options.enableBatteryCharging !== false && batteries.length > 0) {
-    const hoursOrder = Array.from({ length: 24 }, (_, h) => h)
+  if (enableBatteryCharging && batteries.length > 0) {
+    const hoursByRate = Array.from({ length: 24 }, (_, h) => h)
       .filter((h) => !outageSet.has(h))
       .sort((a, b) => {
         const rateA = calculateElectricityCostRaw({
@@ -388,10 +363,11 @@ export function generateSmartSchedule(
         return rateA - rateB;
       });
 
-    for (const h of hoursOrder) {
-      const freeKw = Math.max(0, maxPowerLimitKw - hourGridKw[h]!);
-      if (freeKw <= 0.001) continue;
-      const rate = calculateElectricityCostRaw({
+    for (const h of hoursByRate) {
+      const spareKw = Math.max(0, maxPowerLimitKw - hourGridKw[h]!);
+      if (spareKw <= 0.01) continue;
+
+      const rateForHour = calculateElectricityCostRaw({
         energyKWh: 1,
         tariffType,
         baseRateUah,
@@ -399,18 +375,20 @@ export function generateSmartSchedule(
         dayRateUah: options.dayRateUah,
         nightRateUah: options.nightRateUah,
       });
-      const charged = chargeBatteriesFromGrid(
+
+      const chargeRes = chargeBatteriesFromGrid(
         batteries,
-        freeKw,
-        rate,
-        options.chargeEfficiency ?? 0.9,
+        spareKw,
+        rateForHour,
+        chargeEfficiency,
       );
-      if (charged.totalChargeWh > 0) {
-        hourGridKw[h] = Number((hourGridKw[h]! + charged.totalGridDrawKw).toFixed(4));
+
+      if (chargeRes.totalGridDrawKw > 0) {
+        hourGridKw[h] = Number((hourGridKw[h]! + chargeRes.totalGridDrawKw).toFixed(4));
         hourBatteryChargeWh[h] = Number(
-          (hourBatteryChargeWh[h]! + charged.totalChargeWh).toFixed(2),
+          (hourBatteryChargeWh[h]! + chargeRes.totalChargeWh).toFixed(2),
         );
-        chargingCostRawUah += charged.totalChargingCostRawUah;
+        chargingCostRawUah += chargeRes.totalChargingCostRawUah;
       }
     }
   }
@@ -428,6 +406,7 @@ export function generateSmartSchedule(
     });
     gridCostRawUah += costRaw;
 
+    const chargeWh = hourBatteryChargeWh[hour]!;
     const dischargeWh = hourBatteryDischargeWh[hour]!;
     const totalPowerKw = Number((gridKw + dischargeWh / 1000).toFixed(2));
 
@@ -435,27 +414,22 @@ export function generateSmartSchedule(
       hour,
       totalPowerKw,
       gridLoadKw: gridKw,
-      batteryChargeWh: hourBatteryChargeWh[hour]!,
+      batteryChargeWh: chargeWh,
       batteryDischargeWh: dischargeWh,
       activeDevices: Array.from(hourDevices[hour]!),
       costRawUah: costRaw,
     };
   });
 
-  const totalCostRawUah = Number(gridCostRawUah.toFixed(4));
   const devices = Array.from(deviceMap.values());
   const unmetMinutes = devices.reduce((sum, d) => sum + d.unmetMinutes, 0);
 
-  if (detailed) {
-    return {
-      hourly,
-      devices,
-      unmetMinutes,
-      totalCostRawUah,
-      chargingCostRawUah: Number(chargingCostRawUah.toFixed(4)),
-      warnings,
-    };
-  }
-
-  return hourly;
+  return {
+    hourly,
+    devices,
+    unmetMinutes,
+    totalCostRawUah: Number(gridCostRawUah.toFixed(4)),
+    chargingCostRawUah: Number(chargingCostRawUah.toFixed(4)),
+    warnings,
+  };
 }
