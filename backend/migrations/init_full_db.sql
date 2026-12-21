@@ -1,7 +1,8 @@
---
+
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
+SET idle_in_transaction_session_timeout = 0;
 SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
@@ -20,9 +21,9 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA public;
 
 
 --
--- TOC entry 5126 (class 0 OID 0)
+-- TOC entry 5135 (class 0 OID 0)
 -- Dependencies: 2
--- Name: EXTENSION "uuid-ossp"; Type: COMMENT; Schema: -; Owner: -
+-- Name: EXTENSION "uuid-ossp"; Type: COMMENT; Schema: -; Owner: 
 --
 
 COMMENT ON EXTENSION "uuid-ossp" IS 'generate universally unique identifiers (UUIDs)';
@@ -30,7 +31,7 @@ COMMENT ON EXTENSION "uuid-ossp" IS 'generate universally unique identifiers (UU
 
 --
 -- TOC entry 238 (class 1255 OID 24929)
--- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: -
+-- Name: set_updated_at(); Type: FUNCTION; Schema: public; Owner: postgres
 --
 
 CREATE FUNCTION public.set_updated_at() RETURNS trigger
@@ -43,13 +44,15 @@ END;
 $$;
 
 
+ALTER FUNCTION public.set_updated_at() OWNER TO postgres;
+
 SET default_tablespace = '';
 
 SET default_table_access_method = heap;
 
 --
 -- TOC entry 222 (class 1259 OID 24742)
--- Name: categories; Type: TABLE; Schema: public; Owner: -
+-- Name: categories; Type: TABLE; Schema: public; Owner: postgres
 --
 
 CREATE TABLE public.categories (
@@ -60,9 +63,11 @@ CREATE TABLE public.categories (
 );
 
 
+ALTER TABLE public.categories OWNER TO postgres;
+
 --
 -- TOC entry 221 (class 1259 OID 24741)
--- Name: categories_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+-- Name: categories_id_seq; Type: SEQUENCE; Schema: public; Owner: postgres
 --
 
 CREATE SEQUENCE public.categories_id_seq
@@ -74,10 +79,12 @@ CREATE SEQUENCE public.categories_id_seq
     CACHE 1;
 
 
+ALTER SEQUENCE public.categories_id_seq OWNER TO postgres;
+
 --
--- TOC entry 5127 (class 0 OID 0)
+-- TOC entry 5136 (class 0 OID 0)
 -- Dependencies: 221
--- Name: categories_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+-- Name: categories_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: postgres
 --
 
 ALTER SEQUENCE public.categories_id_seq OWNED BY public.categories.id;
@@ -85,7 +92,7 @@ ALTER SEQUENCE public.categories_id_seq OWNED BY public.categories.id;
 
 --
 -- TOC entry 224 (class 1259 OID 24754)
--- Name: device_presets; Type: TABLE; Schema: public; Owner: -
+-- Name: device_presets; Type: TABLE; Schema: public; Owner: postgres
 --
 
 CREATE TABLE public.device_presets (
@@ -98,14 +105,18 @@ CREATE TABLE public.device_presets (
     allow_backup_power boolean DEFAULT false NOT NULL,
     title_en character varying(150),
     operating_mode character varying(20) DEFAULT 'flexible'::character varying NOT NULL,
+    CONSTRAINT chk_presets_duration CHECK (((avg_duration_minutes >= 1) AND (avg_duration_minutes <= 1440))),
+    CONSTRAINT chk_presets_power_positive CHECK ((power_watts > 0)),
     CONSTRAINT device_presets_operating_mode_check CHECK (((operating_mode)::text = ANY ((ARRAY['continuous'::character varying, 'scheduled'::character varying, 'flexible'::character varying])::text[]))),
     CONSTRAINT device_presets_priority_check CHECK (((priority >= 1) AND (priority <= 5)))
 );
 
 
+ALTER TABLE public.device_presets OWNER TO postgres;
+
 --
 -- TOC entry 223 (class 1259 OID 24753)
--- Name: device_presets_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+-- Name: device_presets_id_seq; Type: SEQUENCE; Schema: public; Owner: postgres
 --
 
 CREATE SEQUENCE public.device_presets_id_seq
@@ -117,10 +128,12 @@ CREATE SEQUENCE public.device_presets_id_seq
     CACHE 1;
 
 
+ALTER SEQUENCE public.device_presets_id_seq OWNER TO postgres;
+
 --
--- TOC entry 5128 (class 0 OID 0)
+-- TOC entry 5137 (class 0 OID 0)
 -- Dependencies: 223
--- Name: device_presets_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+-- Name: device_presets_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: postgres
 --
 
 ALTER SEQUENCE public.device_presets_id_seq OWNED BY public.device_presets.id;
@@ -128,7 +141,7 @@ ALTER SEQUENCE public.device_presets_id_seq OWNED BY public.device_presets.id;
 
 --
 -- TOC entry 226 (class 1259 OID 24810)
--- Name: power_sources; Type: TABLE; Schema: public; Owner: -
+-- Name: power_sources; Type: TABLE; Schema: public; Owner: postgres
 --
 
 CREATE TABLE public.power_sources (
@@ -141,14 +154,17 @@ CREATE TABLE public.power_sources (
     charge_time_minutes integer,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
-    CONSTRAINT chk_sources_capacity CHECK (((capacity_wh >= 0) AND (max_output_watts > 0))),
+    CONSTRAINT chk_sources_capacity_by_type CHECK (((max_output_watts > 0) AND ((((type)::text = ANY ((ARRAY['station'::character varying, 'inverter_battery'::character varying])::text[])) AND (capacity_wh > 0)) OR (((type)::text = 'generator'::text) AND (capacity_wh >= 0))))),
+    CONSTRAINT chk_sources_charge_time CHECK (((charge_time_minutes IS NULL) OR (charge_time_minutes >= 0))),
     CONSTRAINT power_sources_type_check CHECK (((type)::text = ANY ((ARRAY['station'::character varying, 'inverter_battery'::character varying, 'generator'::character varying])::text[])))
 );
 
 
+ALTER TABLE public.power_sources OWNER TO postgres;
+
 --
 -- TOC entry 227 (class 1259 OID 24830)
--- Name: schedules; Type: TABLE; Schema: public; Owner: -
+-- Name: schedules; Type: TABLE; Schema: public; Owner: postgres
 --
 
 CREATE TABLE public.schedules (
@@ -160,13 +176,18 @@ CREATE TABLE public.schedules (
     total_cost_uah numeric(8,2) NOT NULL,
     schedule_data jsonb NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    CONSTRAINT chk_schedules_cost_non_neg CHECK ((total_cost_uah >= (0)::numeric)),
+    CONSTRAINT chk_schedules_data_object CHECK ((jsonb_typeof(schedule_data) = 'object'::text)),
+    CONSTRAINT chk_schedules_energy_non_neg CHECK ((total_energy_kwh >= (0)::numeric)),
     CONSTRAINT schedules_strategy_check CHECK (((strategy)::text = ANY ((ARRAY['peak_shaving'::character varying, 'cost_min'::character varying, 'balanced'::character varying])::text[])))
 );
 
 
+ALTER TABLE public.schedules OWNER TO postgres;
+
 --
 -- TOC entry 225 (class 1259 OID 24778)
--- Name: user_devices; Type: TABLE; Schema: public; Owner: -
+-- Name: user_devices; Type: TABLE; Schema: public; Owner: postgres
 --
 
 CREATE TABLE public.user_devices (
@@ -190,9 +211,11 @@ CREATE TABLE public.user_devices (
 );
 
 
+ALTER TABLE public.user_devices OWNER TO postgres;
+
 --
 -- TOC entry 220 (class 1259 OID 24717)
--- Name: users; Type: TABLE; Schema: public; Owner: -
+-- Name: users; Type: TABLE; Schema: public; Owner: postgres
 --
 
 CREATE TABLE public.users (
@@ -215,6 +238,9 @@ CREATE TABLE public.users (
     day_tariff numeric(12,4),
     night_tariff numeric(12,4),
     planning_scenario character varying(10) DEFAULT 'cost'::character varying NOT NULL,
+    CONSTRAINT chk_base_tariff_positive CHECK ((base_tariff_rate > (0)::numeric)),
+    CONSTRAINT chk_day_tariff_positive CHECK (((day_tariff IS NULL) OR (day_tariff > (0)::numeric))),
+    CONSTRAINT chk_night_tariff_positive CHECK (((night_tariff IS NULL) OR (night_tariff > (0)::numeric))),
     CONSTRAINT chk_users_lang CHECK (((language)::text = ANY ((ARRAY['uk'::character varying, 'en'::character varying])::text[]))),
     CONSTRAINT chk_users_limit_pos CHECK ((max_power_limit_kw > (0)::numeric)),
     CONSTRAINT chk_users_outage_array CHECK ((jsonb_typeof(outage_schedule) = 'array'::text)),
@@ -223,26 +249,28 @@ CREATE TABLE public.users (
 );
 
 
+ALTER TABLE public.users OWNER TO postgres;
+
 --
--- TOC entry 4899 (class 2604 OID 24745)
--- Name: categories id; Type: DEFAULT; Schema: public; Owner: -
+-- TOC entry 4900 (class 2604 OID 24745)
+-- Name: categories id; Type: DEFAULT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.categories ALTER COLUMN id SET DEFAULT nextval('public.categories_id_seq'::regclass);
 
 
 --
--- TOC entry 4901 (class 2604 OID 24757)
--- Name: device_presets id; Type: DEFAULT; Schema: public; Owner: -
+-- TOC entry 4902 (class 2604 OID 24757)
+-- Name: device_presets id; Type: DEFAULT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.device_presets ALTER COLUMN id SET DEFAULT nextval('public.device_presets_id_seq'::regclass);
 
 
 --
--- TOC entry 5115 (class 0 OID 24742)
+-- TOC entry 5124 (class 0 OID 24742)
 -- Dependencies: 222
--- Data for Name: categories; Type: TABLE DATA; Schema: public; Owner: -
+-- Data for Name: categories; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
 COPY public.categories (id, name, icon_name, name_en) FROM stdin;
@@ -259,20 +287,23 @@ COPY public.categories (id, name, icon_name, name_en) FROM stdin;
 
 
 --
--- TOC entry 5117 (class 0 OID 24754)
+-- TOC entry 5126 (class 0 OID 24754)
 -- Dependencies: 224
--- Data for Name: device_presets; Type: TABLE DATA; Schema: public; Owner: -
+-- Data for Name: device_presets; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
 COPY public.device_presets (id, category_id, title, power_watts, priority, avg_duration_minutes, allow_backup_power, title_en, operating_mode) FROM stdin;
+3	1	Холодильник (NoFrost)	150	4	1440	t	Refrigerator (NoFrost)	continuous
+5	3	Газовий котел (автоматика + насос)	120	5	1440	t	Gas Boiler (Automation + Pump)	continuous
+6	4	Wi-Fi роутер + ONU термінал	18	5	1440	t	Wi-Fi Router + Optical ONU Terminal	continuous
+7	6	Зарядка станції EcoFlow / Bluetti	1000	4	80	f	Power Station Charging (EcoFlow / Bluetti)	flexible
 1	1	Пральна машина	2000	1	90	f	Washing Machine	flexible
 2	1	Бойлер (80л)	1500	1	120	f	Water Heater / Boiler (80L)	flexible
-31	3	Бойлер електричний (80л)	1500	1	180	f	Water Heater / Boiler (80L)	flexible
-3	1	Холодильник (NoFrost)	150	4	1440	t	Refrigerator (NoFrost)	continuous
 8	1	Холодильник (NoFrost, інверторний)	150	5	1440	t	Refrigerator (NoFrost, Inverter)	continuous
 9	1	Морозильна скриня / камера	180	5	1440	t	Chest Freezer	continuous
 10	1	Пральна машина (режим нагріву води)	2000	3	30	f	Washing Machine (Water Heating Mode)	flexible
 13	1	Посудомийна машина	1900	3	120	f	Dishwasher	flexible
+21	2	Тостер	850	1	5	t	Toaster	continuous
 15	1	Варильна поверхня індукційна (1 конфорка)	1800	3	30	f	Induction Cooktop (1 Burner)	flexible
 16	1	Варильна поверхня індукційна (макс. 4 конфорки)	6500	1	45	f	Induction Cooktop (Max 4 Burners)	flexible
 4	2	Електрочайник	2200	3	5	f	Electric Kettle	flexible
@@ -280,7 +311,6 @@ COPY public.device_presets (id, category_id, title, power_watts, priority, avg_d
 18	2	Мікрохвильова піч	1200	3	10	t	Microwave Oven	continuous
 19	2	Мультиварка / Скороварка	860	3	60	t	Multicooker / Pressure Cooker	flexible
 20	2	Кавомашина автоматична	1450	3	10	t	Automatic Coffee Machine	continuous
-21	2	Тостер	850	1	5	t	Toaster	continuous
 22	2	Блендер стаціонарний	700	1	5	t	Countertop Blender	continuous
 23	2	Блендер занурювальний	400	1	10	t	Immersion Hand Blender	continuous
 24	2	Кухонний комбайн	1000	1	20	t	Food Processor	continuous
@@ -290,7 +320,6 @@ COPY public.device_presets (id, category_id, title, power_watts, priority, avg_d
 28	2	Соковижималка	500	1	15	t	Juicer	continuous
 29	2	Сушарка для овочів та фруктів (Дегідратор)	450	1	480	f	Food Dehydrator	flexible
 30	2	Хлібопічка	650	1	180	f	Bread Maker	flexible
-5	3	Газовий котел (автоматика + насос)	120	5	1440	t	Gas Boiler (Automation + Pump)	continuous
 32	3	Газовий котел (автоматика + насос)	120	5	1440	t	Gas Boiler (Automation + Pump)	continuous
 33	3	Кондиціонер (режим охолодження)	800	3	240	t	Air Conditioner (Cooling Mode)	flexible
 34	3	Кондиціонер (інверторний обігрів)	1000	3	300	t	Air Conditioner (Inverter Heating)	flexible
@@ -301,12 +330,10 @@ COPY public.device_presets (id, category_id, title, power_watts, priority, avg_d
 39	3	Ультразвуковий зволожувач повітря	30	3	480	t	Ultrasonic Air Humidifier	continuous
 40	3	Очищувач повітря	45	3	480	t	Air Purifier	continuous
 41	3	Вентилятор підлоговий	45	1	240	t	Standing Pedestal Fan	continuous
-6	4	Wi-Fi роутер + ONU термінал	18	5	1440	t	Wi-Fi Router + Optical ONU Terminal	continuous
 42	6	Wi-Fi роутер + ONU оптичний термінал	15	5	1440	t	Wi-Fi Router + Optical ONU Terminal	continuous
 43	6	Світлодіодне освітлення кімнати (LED)	30	5	300	t	Room LED Lighting	continuous
 44	6	Настільна LED-лампа	8	5	240	t	LED Desk Lamp	continuous
 45	6	Світлодіодна стрічка (5 метрів)	36	3	180	t	LED Strip Light (5m)	continuous
-7	6	Зарядка станції EcoFlow / Bluetti	1000	4	80	f	Power Station Charging (EcoFlow / Bluetti)	flexible
 46	6	Зарядна станція (EcoFlow River / Bluetti)	600	5	90	f	Power Station (EcoFlow River / Bluetti)	flexible
 47	6	Зарядна станція (EcoFlow Delta, швидка зарядка)	1800	5	80	f	Power Station (EcoFlow Delta, Fast Charge)	flexible
 48	6	ДБЖ (UPS) для ПК / сервера	300	5	1440	f	UPS for PC / Server	continuous
@@ -320,6 +347,7 @@ COPY public.device_presets (id, category_id, title, power_watts, priority, avg_d
 11	1	Пральна машина (режим прання/віджиму)	400	3	60	t	Washing Machine (Wash/Spin Mode)	flexible
 12	1	Сушильна машина для білизни	2200	1	120	f	Clothes Dryer	flexible
 14	1	Електрична духова шафа	2500	1	60	f	Electric Oven	flexible
+31	3	Бойлер електричний (80л)	1500	1	180	f	Water Heater / Boiler (80L)	flexible
 56	4	Телевізор 43" Smart TV	75	3	180	t	43" Smart TV	continuous
 57	4	Телевізор 65" QLED / OLED	160	3	180	t	65" QLED / OLED TV	continuous
 58	4	Ігрова консоль (PlayStation 5 / Xbox Series X)	200	1	120	t	Gaming Console (PS5 / Xbox Series X)	continuous
@@ -338,9 +366,9 @@ COPY public.device_presets (id, category_id, title, power_watts, priority, avg_d
 
 
 --
--- TOC entry 5119 (class 0 OID 24810)
+-- TOC entry 5128 (class 0 OID 24810)
 -- Dependencies: 226
--- Data for Name: power_sources; Type: TABLE DATA; Schema: public; Owner: -
+-- Data for Name: power_sources; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
 COPY public.power_sources (id, user_id, title, type, capacity_wh, max_output_watts, charge_time_minutes, created_at, updated_at) FROM stdin;
@@ -348,9 +376,9 @@ COPY public.power_sources (id, user_id, title, type, capacity_wh, max_output_wat
 
 
 --
--- TOC entry 5120 (class 0 OID 24830)
+-- TOC entry 5129 (class 0 OID 24830)
 -- Dependencies: 227
--- Data for Name: schedules; Type: TABLE DATA; Schema: public; Owner: -
+-- Data for Name: schedules; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
 COPY public.schedules (id, user_id, schedule_date, strategy, total_energy_kwh, total_cost_uah, schedule_data, created_at) FROM stdin;
@@ -358,9 +386,9 @@ COPY public.schedules (id, user_id, schedule_date, strategy, total_energy_kwh, t
 
 
 --
--- TOC entry 5118 (class 0 OID 24778)
+-- TOC entry 5127 (class 0 OID 24778)
 -- Dependencies: 225
--- Data for Name: user_devices; Type: TABLE DATA; Schema: public; Owner: -
+-- Data for Name: user_devices; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
 COPY public.user_devices (id, user_id, preset_id, title, power_watts, priority, avg_duration_minutes, allow_backup_power, is_active, created_at, category_id, operating_mode, updated_at) FROM stdin;
@@ -368,36 +396,35 @@ COPY public.user_devices (id, user_id, preset_id, title, power_watts, priority, 
 
 
 --
--- TOC entry 5113 (class 0 OID 24717)
+-- TOC entry 5122 (class 0 OID 24717)
 -- Dependencies: 220
--- Data for Name: users; Type: TABLE DATA; Schema: public; Owner: -
+-- Data for Name: users; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
-COPY public.users (id, name, email, password_hash, max_power_limit_kw, tariff_type, base_tariff_rate, outage_group, created_at, updated_at, language, currency, outage_schedule, reset_token_hash, reset_token_expires, password_changed_at) FROM stdin;
+COPY public.users (id, name, email, password_hash, max_power_limit_kw, tariff_type, base_tariff_rate, outage_group, created_at, updated_at, language, currency, outage_schedule, reset_token_hash, reset_token_expires, password_changed_at, day_tariff, night_tariff, planning_scenario) FROM stdin;
 \.
 
-
 --
--- TOC entry 5129 (class 0 OID 0)
+-- TOC entry 5138 (class 0 OID 0)
 -- Dependencies: 221
--- Name: categories_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
+-- Name: categories_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
 SELECT pg_catalog.setval('public.categories_id_seq', 14, true);
 
 
 --
--- TOC entry 5130 (class 0 OID 0)
+-- TOC entry 5139 (class 0 OID 0)
 -- Dependencies: 223
--- Name: device_presets_id_seq; Type: SEQUENCE SET; Schema: public; Owner: -
+-- Name: device_presets_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
 --
 
 SELECT pg_catalog.setval('public.device_presets_id_seq', 69, true);
 
 
 --
--- TOC entry 4940 (class 2606 OID 24890)
--- Name: categories categories_name_en_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4949 (class 2606 OID 24890)
+-- Name: categories categories_name_en_key; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.categories
@@ -405,8 +432,8 @@ ALTER TABLE ONLY public.categories
 
 
 --
--- TOC entry 4942 (class 2606 OID 24752)
--- Name: categories categories_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4951 (class 2606 OID 24752)
+-- Name: categories categories_name_key; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.categories
@@ -414,8 +441,8 @@ ALTER TABLE ONLY public.categories
 
 
 --
--- TOC entry 4944 (class 2606 OID 24750)
--- Name: categories categories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4953 (class 2606 OID 24750)
+-- Name: categories categories_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.categories
@@ -423,8 +450,8 @@ ALTER TABLE ONLY public.categories
 
 
 --
--- TOC entry 4946 (class 2606 OID 24772)
--- Name: device_presets device_presets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4955 (class 2606 OID 24772)
+-- Name: device_presets device_presets_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.device_presets
@@ -432,8 +459,8 @@ ALTER TABLE ONLY public.device_presets
 
 
 --
--- TOC entry 4953 (class 2606 OID 24824)
--- Name: power_sources power_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4962 (class 2606 OID 24824)
+-- Name: power_sources power_sources_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.power_sources
@@ -441,8 +468,8 @@ ALTER TABLE ONLY public.power_sources
 
 
 --
--- TOC entry 4956 (class 2606 OID 24846)
--- Name: schedules schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4965 (class 2606 OID 24846)
+-- Name: schedules schedules_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.schedules
@@ -450,8 +477,8 @@ ALTER TABLE ONLY public.schedules
 
 
 --
--- TOC entry 4950 (class 2606 OID 24799)
--- Name: user_devices user_devices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4959 (class 2606 OID 24799)
+-- Name: user_devices user_devices_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.user_devices
@@ -459,17 +486,8 @@ ALTER TABLE ONLY public.user_devices
 
 
 --
--- TOC entry 4936 (class 2606 OID 24740)
--- Name: users users_email_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.users
-    ADD CONSTRAINT users_email_key UNIQUE (email);
-
-
---
--- TOC entry 4938 (class 2606 OID 24738)
--- Name: users users_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4947 (class 2606 OID 24738)
+-- Name: users users_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.users
@@ -477,80 +495,80 @@ ALTER TABLE ONLY public.users
 
 
 --
--- TOC entry 4951 (class 1259 OID 24920)
--- Name: idx_power_sources_user; Type: INDEX; Schema: public; Owner: -
+-- TOC entry 4960 (class 1259 OID 24920)
+-- Name: idx_power_sources_user; Type: INDEX; Schema: public; Owner: postgres
 --
 
 CREATE INDEX idx_power_sources_user ON public.power_sources USING btree (user_id);
 
 
 --
--- TOC entry 4947 (class 1259 OID 24922)
--- Name: idx_presets_category; Type: INDEX; Schema: public; Owner: -
+-- TOC entry 4956 (class 1259 OID 24922)
+-- Name: idx_presets_category; Type: INDEX; Schema: public; Owner: postgres
 --
 
 CREATE INDEX idx_presets_category ON public.device_presets USING btree (category_id);
 
 
 --
--- TOC entry 4954 (class 1259 OID 24921)
--- Name: idx_schedules_user_created; Type: INDEX; Schema: public; Owner: -
+-- TOC entry 4963 (class 1259 OID 24921)
+-- Name: idx_schedules_user_created; Type: INDEX; Schema: public; Owner: postgres
 --
 
 CREATE INDEX idx_schedules_user_created ON public.schedules USING btree (user_id, created_at DESC);
 
 
 --
--- TOC entry 4948 (class 1259 OID 24919)
--- Name: idx_user_devices_user_active; Type: INDEX; Schema: public; Owner: -
+-- TOC entry 4957 (class 1259 OID 24919)
+-- Name: idx_user_devices_user_active; Type: INDEX; Schema: public; Owner: postgres
 --
 
 CREATE INDEX idx_user_devices_user_active ON public.user_devices USING btree (user_id, is_active);
 
 
 --
--- TOC entry 4933 (class 1259 OID 24917)
--- Name: idx_users_email_lower; Type: INDEX; Schema: public; Owner: -
+-- TOC entry 4944 (class 1259 OID 24917)
+-- Name: idx_users_email_lower; Type: INDEX; Schema: public; Owner: postgres
 --
 
 CREATE UNIQUE INDEX idx_users_email_lower ON public.users USING btree (lower((email)::text));
 
 
 --
--- TOC entry 4934 (class 1259 OID 24918)
--- Name: idx_users_reset_token; Type: INDEX; Schema: public; Owner: -
+-- TOC entry 4945 (class 1259 OID 24918)
+-- Name: idx_users_reset_token; Type: INDEX; Schema: public; Owner: postgres
 --
 
 CREATE INDEX idx_users_reset_token ON public.users USING btree (reset_token_hash) WHERE (reset_token_hash IS NOT NULL);
 
 
 --
--- TOC entry 4965 (class 2620 OID 24932)
--- Name: power_sources trg_power_sources_updated_at; Type: TRIGGER; Schema: public; Owner: -
+-- TOC entry 4974 (class 2620 OID 24932)
+-- Name: power_sources trg_power_sources_updated_at; Type: TRIGGER; Schema: public; Owner: postgres
 --
 
 CREATE TRIGGER trg_power_sources_updated_at BEFORE UPDATE ON public.power_sources FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
--- TOC entry 4964 (class 2620 OID 24931)
--- Name: user_devices trg_user_devices_updated_at; Type: TRIGGER; Schema: public; Owner: -
+-- TOC entry 4973 (class 2620 OID 24931)
+-- Name: user_devices trg_user_devices_updated_at; Type: TRIGGER; Schema: public; Owner: postgres
 --
 
 CREATE TRIGGER trg_user_devices_updated_at BEFORE UPDATE ON public.user_devices FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
--- TOC entry 4963 (class 2620 OID 24930)
--- Name: users trg_users_updated_at; Type: TRIGGER; Schema: public; Owner: -
+-- TOC entry 4972 (class 2620 OID 24930)
+-- Name: users trg_users_updated_at; Type: TRIGGER; Schema: public; Owner: postgres
 --
 
 CREATE TRIGGER trg_users_updated_at BEFORE UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
--- TOC entry 4957 (class 2606 OID 24773)
--- Name: device_presets device_presets_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4966 (class 2606 OID 24773)
+-- Name: device_presets device_presets_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.device_presets
@@ -558,8 +576,8 @@ ALTER TABLE ONLY public.device_presets
 
 
 --
--- TOC entry 4961 (class 2606 OID 24825)
--- Name: power_sources power_sources_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4970 (class 2606 OID 24825)
+-- Name: power_sources power_sources_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.power_sources
@@ -567,8 +585,8 @@ ALTER TABLE ONLY public.power_sources
 
 
 --
--- TOC entry 4962 (class 2606 OID 24847)
--- Name: schedules schedules_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4971 (class 2606 OID 24847)
+-- Name: schedules schedules_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.schedules
@@ -576,8 +594,8 @@ ALTER TABLE ONLY public.schedules
 
 
 --
--- TOC entry 4958 (class 2606 OID 24893)
--- Name: user_devices user_devices_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4967 (class 2606 OID 24893)
+-- Name: user_devices user_devices_category_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.user_devices
@@ -585,8 +603,8 @@ ALTER TABLE ONLY public.user_devices
 
 
 --
--- TOC entry 4959 (class 2606 OID 24805)
--- Name: user_devices user_devices_preset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4968 (class 2606 OID 24805)
+-- Name: user_devices user_devices_preset_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.user_devices
@@ -594,17 +612,18 @@ ALTER TABLE ONLY public.user_devices
 
 
 --
--- TOC entry 4960 (class 2606 OID 24800)
--- Name: user_devices user_devices_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- TOC entry 4969 (class 2606 OID 24800)
+-- Name: user_devices user_devices_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: postgres
 --
 
 ALTER TABLE ONLY public.user_devices
     ADD CONSTRAINT user_devices_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
--- Completed on 2026-11-20 14:09:35
+-- Completed on 2026-12-21 16:44:46
 
 --
 -- PostgreSQL database dump complete
 --
+
 
