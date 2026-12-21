@@ -1,9 +1,6 @@
-
-
 SET statement_timeout = 0;
 SET lock_timeout = 0;
 SET idle_in_transaction_session_timeout = 0;
-SET transaction_timeout = 0;
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 SELECT pg_catalog.set_config('search_path', '', false);
@@ -282,7 +279,6 @@ COPY public.categories (id, name, icon_name, name_en) FROM stdin;
 12	Особистий догляд	user	Personal Care
 13	Господарські прилади	sparkles	Household Appliances
 14	Інструменти та інше	wrench	Tools & Other
-5	Догляд та прибирання	cleaning	Care & Cleaning
 \.
 
 
