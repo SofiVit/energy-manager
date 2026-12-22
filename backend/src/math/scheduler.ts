@@ -417,9 +417,8 @@ function generateSmartScheduleCandidate(
           for (let i = 0; i < stepMin; i++) {
             const m = (absMin + i) % 1440;
             peakScore = Math.max(peakScore, (minuteGridWatts[m]! + task.powerWatts) / 1000);
-            const beforeKw = minuteGridWatts[m]! / 1000;
-            const afterKw = beforeKw + task.powerWatts / 1000;
-            balanceScore += afterKw ** 2 - beforeKw ** 2;
+            // Compare current load in candidate minutes.
+            balanceScore += minuteGridWatts[m]! / 1000;
           }
 
           cursor += stepMin;
@@ -503,8 +502,6 @@ function generateSmartScheduleCandidate(
           const balanceDelta = (hour: number): number => {
             let count = 0;
             let delta = 0;
-            const powerKw = task.powerWatts / 1000;
-
             for (
               let minute = hour * 60;
               minute < hour * 60 + 60 && count < remainingMinutes;
@@ -515,8 +512,7 @@ function generateSmartScheduleCandidate(
                 continue;
               }
 
-              const beforeKw = watts / 1000;
-              delta += (beforeKw + powerKw) ** 2 - beforeKw ** 2;
+              delta += watts / 1000;
               count++;
             }
 
