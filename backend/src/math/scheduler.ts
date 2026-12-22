@@ -82,12 +82,13 @@ function normalizeMode(task: ApplianceTask): OperatingMode {
   return task.isShiftable === false ? 'continuous' : 'flexible';
 }
 
-export function generateSmartSchedule(
+function generateSmartScheduleCandidate(
   tasks: ApplianceTask[],
   maxPowerLimitKw: number,
   strategy: PlanningStrategy,
   options: SmartScheduleOptions = {},
   _preferBatteryDuringOutage = true,
+  orderPreference: 'priority' | 'large-first' | 'small-first' = 'priority',
 ): SmartScheduleResult {
   const outageSet = new Set(options.outageHours ?? []);
   const tariffType: TariffType = options.tariffType ?? 'single';
@@ -117,18 +118,16 @@ export function generateSmartSchedule(
 
   const sortedTasks = [...tasks]
     .filter((t) => t.powerWatts > 0 && t.durationMinutes > 0)
-    // For cost minimization reserve the largest energy loads first: otherwise a
-    // low-energy high-priority task can consume the last cheap hour and force a
-    // much larger load into an expensive tariff window.
+    // Priority is the default when execution capacity is scarce. Alternative
+    // orderings are considered ONLY when all tasks can be fully served.
     .sort((a, b) => {
-      // Continuous loads must retain strict user priority. Sorting by energy
-      // only applies to movable loads within each scheduling mode.
       if (normalizeMode(a) !== normalizeMode(b) || normalizeMode(a) === 'continuous' ||
-          strategy !== 'cost_minimization') {
+          strategy !== 'cost_minimization' || orderPreference === 'priority') {
         return b.priority - a.priority || b.powerWatts - a.powerWatts;
       }
-      return b.powerWatts * b.durationMinutes - a.powerWatts * a.durationMinutes ||
-        b.priority - a.priority;
+      const energyDiff = a.powerWatts * a.durationMinutes - b.powerWatts * b.durationMinutes;
+      const orderedDiff = orderPreference === 'large-first' ? -energyDiff : energyDiff;
+      return orderedDiff || b.priority - a.priority;
     });
 
   const isMinuteRangeAvailable = (
@@ -380,95 +379,97 @@ export function generateSmartSchedule(
     }
   }
 
-  // 2. Scheduled: безперервний хвилинний блок
+  // 2/3. Shiftable tasks: respect priority across Scheduled and Flexible
+  // modes. Continuous loads were reserved first because their fixed
+  // consumption cannot be moved in time.
   for (const task of sortedTasks) {
-    if (normalizeMode(task) !== 'scheduled') continue;
+    if (normalizeMode(task) === 'scheduled') {
 
-    let bestStart = -1;
-    let bestScore = Number.POSITIVE_INFINITY;
+      let bestStart = -1;
+      let bestScore = Number.POSITIVE_INFINITY;
 
-    for (let start = 0; start < 1440; start += 5) {
-      if (!isMinuteRangeAvailable(start, task.durationMinutes, task.powerWatts)) {
+      for (let start = 0; start < 1440; start += 5) {
+        if (!isMinuteRangeAvailable(start, task.durationMinutes, task.powerWatts)) {
+          continue;
+        }
+
+        let costScore = 0;
+        let peakScore = 0;
+        let balanceScore = 0;
+        let remaining = task.durationMinutes;
+        let cursor = start;
+
+        while (remaining > 0) {
+          const absMin = cursor % 1440;
+          const h = Math.floor(absMin / 60);
+          const stepMin = Math.min(remaining, 60 - (absMin % 60));
+          const energyKWh = (task.powerWatts * (stepMin / 60)) / 1000;
+
+          costScore += calculateElectricityCostRaw({
+            energyKWh,
+            tariffType,
+            baseRateUah,
+            hourOfDay: h,
+            dayRateUah: options.dayRateUah,
+            nightRateUah: options.nightRateUah,
+          });
+
+          for (let i = 0; i < stepMin; i++) {
+            const m = (absMin + i) % 1440;
+            peakScore = Math.max(peakScore, (minuteGridWatts[m]! + task.powerWatts) / 1000);
+            const beforeKw = minuteGridWatts[m]! / 1000;
+            const afterKw = beforeKw + task.powerWatts / 1000;
+            balanceScore += afterKw ** 2 - beforeKw ** 2;
+          }
+
+          cursor += stepMin;
+          remaining -= stepMin;
+        }
+
+        const score =
+          strategy === 'cost_minimization'
+            ? costScore
+            : strategy === 'peak_reduction'
+              ? peakScore * 1000 + costScore
+              : balanceScore;
+
+        if (score < bestScore) {
+          bestScore = score;
+          bestStart = start;
+        }
+      }
+
+      if (bestStart === -1) {
+        // A scheduled task still requires one uninterrupted block on backup.
+        // Prefer outage windows, but allow backup if the grid limit is exhausted.
+        const backupStarts = Array.from({ length: 288 }, (_, i) => i * 5)
+          .sort((a, b) => Number(outageSet.has(Math.floor(b / 60))) -
+            Number(outageSet.has(Math.floor(a / 60))) || a - b);
+        const backedUp = backupStarts.some((start) =>
+          tryReserveBatteryBlock(task, start, task.durationMinutes));
+        if (backedUp) continue;
+        deviceMap.get(task.id)!.unmetMinutes += task.durationMinutes;
+        warnings.push({
+          code: 'UNSCHEDULED_DEVICE',
+          message: `Could not schedule "${task.title}" (${task.durationMinutes} min) within grid limit, outages and available backup.`,
+        });
         continue;
       }
 
-      let costScore = 0;
-      let peakScore = 0;
-      let balanceScore = 0;
-      let remaining = task.durationMinutes;
-      let cursor = start;
-
-      while (remaining > 0) {
-        const absMin = cursor % 1440;
-        const h = Math.floor(absMin / 60);
-        const stepMin = Math.min(remaining, 60 - (absMin % 60));
-        const energyKWh = (task.powerWatts * (stepMin / 60)) / 1000;
-
-        costScore += calculateElectricityCostRaw({
-          energyKWh,
-          tariffType,
-          baseRateUah,
-          hourOfDay: h,
-          dayRateUah: options.dayRateUah,
-          nightRateUah: options.nightRateUah,
-        });
-
-        for (let i = 0; i < stepMin; i++) {
-          const m = (absMin + i) % 1440;
-          peakScore = Math.max(peakScore, (minuteGridWatts[m]! + task.powerWatts) / 1000);
-          const beforeKw = minuteGridWatts[m]! / 1000;
-          const afterKw = beforeKw + task.powerWatts / 1000;
-          balanceScore += afterKw ** 2 - beforeKw ** 2;
-        }
-
-        cursor += stepMin;
-        remaining -= stepMin;
-      }
-
-      const score =
-        strategy === 'cost_minimization'
-          ? costScore
-          : strategy === 'peak_reduction'
-            ? peakScore * 1000 + costScore
-            : balanceScore;
-
-      if (score < bestScore) {
-        bestScore = score;
-        bestStart = start;
-      }
+      reserveMinuteRange(
+        task.id,
+        task.title,
+        bestStart,
+        task.durationMinutes,
+        task.powerWatts,
+        'grid',
+        null,
+      );
     }
 
-    if (bestStart === -1) {
-      // A scheduled task still requires one uninterrupted block on backup.
-      // Prefer outage windows, but allow backup if the grid limit is exhausted.
-      const backupStarts = Array.from({ length: 288 }, (_, i) => i * 5)
-        .sort((a, b) => Number(outageSet.has(Math.floor(b / 60))) -
-          Number(outageSet.has(Math.floor(a / 60))) || a - b);
-      const backedUp = backupStarts.some((start) =>
-        tryReserveBatteryBlock(task, start, task.durationMinutes));
-      if (backedUp) continue;
-      deviceMap.get(task.id)!.unmetMinutes += task.durationMinutes;
-      warnings.push({
-        code: 'UNSCHEDULED_DEVICE',
-        message: `Could not schedule "${task.title}" (${task.durationMinutes} min) within grid limit, outages and available backup.`,
-      });
-      continue;
-    }
-
-    reserveMinuteRange(
-      task.id,
-      task.title,
-      bestStart,
-      task.durationMinutes,
-      task.powerWatts,
-      'grid',
-      null,
-    );
-  }
-
-  // 3. Flexible: розміщення у вільних хвилинних вікнах без перевищення миттєвої потужності
-  for (const task of sortedTasks) {
     if (normalizeMode(task) !== 'flexible') continue;
+    // Flexible: allocate available minute windows without exceeding the
+    // instantaneous grid power cap.
 
     let remainingMinutes = task.durationMinutes;
 
@@ -715,4 +716,69 @@ export function generateSmartSchedule(
     peakGridLoadKw: Number(maxPeakGridLoadKw.toFixed(2)),
     warnings,
   };
+}
+
+/**
+ * Cost Minimization is a bounded heuristic, not a global optimizer. Running
+ * different insertion orders avoids common packing failures. If no candidate
+ * satisfies ALL requested minutes, preserve the priority-first candidate:
+ * a low-priority load must not displace a more important load simply because
+ * it uses more electricity.
+ *
+ * Each candidate gets independent mutable battery state. Only the selected
+ * candidate is committed to the caller's battery objects.
+ */
+export function generateSmartSchedule(
+  tasks: ApplianceTask[],
+  maxPowerLimitKw: number,
+  strategy: PlanningStrategy,
+  options: SmartScheduleOptions = {},
+  preferBatteryDuringOutage = true,
+): SmartScheduleResult {
+  if (strategy !== 'cost_minimization' || tasks.length > 30) {
+    return generateSmartScheduleCandidate(
+      tasks, maxPowerLimitKw, strategy, options, preferBatteryDuringOutage,
+    );
+  }
+
+  const originalBatteries = options.batteries ?? [];
+  const initialStates = originalBatteries.map((battery) => ({ ...battery }));
+  const preferences = ['priority', 'large-first', 'small-first'] as const;
+  const candidates = preferences.map((preference) => {
+    const batteries = initialStates.map((battery) => ({ ...battery }));
+    const result = generateSmartScheduleCandidate(
+      tasks, maxPowerLimitKw, strategy, { ...options, batteries },
+      preferBatteryDuringOutage, preference,
+    );
+    return { result, batteries };
+  });
+
+  // Do not exchange a priority-preserving partially served schedule for one
+  // that leaves critical devices without power.
+  const completeCandidates = candidates.filter((candidate) =>
+    candidate.result.unmetMinutes === 0 &&
+    candidate.result.devices.every((device) => device.unmetMinutes === 0),
+  );
+  const comparable = completeCandidates.length > 0 ? completeCandidates : [candidates[0]!];
+  const baseRateUah = Math.max(0, options.baseRateUah ?? 4.32);
+  const chargeEfficiency = options.chargeEfficiency ?? 0.9;
+  const effectiveCost = (candidate: typeof candidates[number]): number => {
+    const unreplenished = candidate.batteries.reduce((sum, battery) => {
+      const eff = battery.chargeEfficiencyPercent == null
+        ? chargeEfficiency
+        : Math.min(1, Math.max(0.5, battery.chargeEfficiencyPercent / 100));
+      const deficitWh = Math.max(0, battery.initialWh - battery.remainingWh);
+      return sum + (deficitWh / 1000 / eff) * baseRateUah;
+    }, 0);
+    return candidate.result.totalCostRawUah + unreplenished;
+  };
+
+  const best = comparable.reduce((current, next) =>
+    effectiveCost(next) + 1e-8 < effectiveCost(current) ? next : current,
+  );
+
+  best.batteries.forEach((state, index) => {
+    if (originalBatteries[index]) Object.assign(originalBatteries[index], state);
+  });
+  return best.result;
 }
