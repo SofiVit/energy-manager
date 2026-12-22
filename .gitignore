@@ -18,3 +18,8 @@ backend/.env
 *.bak
 *.zip
 *.backup.txt
+*.dump
+/backend/battery-charge-check.ts
+/backend/battery-check.ts
+/backend/battery-parallel-check.ts
+/backend/review-main-db-check.ts
