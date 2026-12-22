@@ -41,7 +41,6 @@ END;
 $$;
 
 
-ALTER FUNCTION public.set_updated_at() OWNER TO postgres;
 
 SET default_tablespace = '';
 
@@ -60,7 +59,6 @@ CREATE TABLE public.categories (
 );
 
 
-ALTER TABLE public.categories OWNER TO postgres;
 
 --
 -- TOC entry 221 (class 1259 OID 24741)
@@ -76,7 +74,6 @@ CREATE SEQUENCE public.categories_id_seq
     CACHE 1;
 
 
-ALTER SEQUENCE public.categories_id_seq OWNER TO postgres;
 
 --
 -- TOC entry 5136 (class 0 OID 0)
@@ -109,7 +106,6 @@ CREATE TABLE public.device_presets (
 );
 
 
-ALTER TABLE public.device_presets OWNER TO postgres;
 
 --
 -- TOC entry 223 (class 1259 OID 24753)
@@ -125,7 +121,6 @@ CREATE SEQUENCE public.device_presets_id_seq
     CACHE 1;
 
 
-ALTER SEQUENCE public.device_presets_id_seq OWNER TO postgres;
 
 --
 -- TOC entry 5137 (class 0 OID 0)
@@ -157,7 +152,6 @@ CREATE TABLE public.power_sources (
 );
 
 
-ALTER TABLE public.power_sources OWNER TO postgres;
 
 --
 -- TOC entry 227 (class 1259 OID 24830)
@@ -180,7 +174,6 @@ CREATE TABLE public.schedules (
 );
 
 
-ALTER TABLE public.schedules OWNER TO postgres;
 
 --
 -- TOC entry 225 (class 1259 OID 24778)
@@ -208,7 +201,6 @@ CREATE TABLE public.user_devices (
 );
 
 
-ALTER TABLE public.user_devices OWNER TO postgres;
 
 --
 -- TOC entry 220 (class 1259 OID 24717)
@@ -246,7 +238,6 @@ CREATE TABLE public.users (
 );
 
 
-ALTER TABLE public.users OWNER TO postgres;
 
 --
 -- TOC entry 4900 (class 2604 OID 24745)
