@@ -16,6 +16,7 @@ import type { PlanningCalculateInput } from '../schemas/planning.schemas';
 export interface DeviceSlotDto {
   hour: number;
   minutes: number;
+  startMinute?: number;
   powerSourceType: 'grid' | 'battery' | 'unscheduled';
   sourceId: string | null;
 }
@@ -52,6 +53,7 @@ export interface PlanningCalculationResult {
     hourly: Array<{
       hour: number;
       gridLoadKw: number;
+      peakGridLoadKw: number;
       baselineGridLoadKw: number;
       batteryChargeWh: number;
       batteryDischargeWh: number;
@@ -307,6 +309,7 @@ export async function calculatePlanningForUser(
   const hourly = optimizedResult.hourly.map((pt, idx) => ({
     hour: pt.hour,
     gridLoadKw: pt.gridLoadKw,
+    peakGridLoadKw: pt.peakGridLoadKw ?? pt.gridLoadKw,
     baselineGridLoadKw: baselineResult.hourly[idx]?.gridLoadKw ?? pt.gridLoadKw,
     batteryChargeWh: pt.batteryChargeWh,
     batteryDischargeWh: pt.batteryDischargeWh,
@@ -362,11 +365,24 @@ export async function calculatePlanningForUser(
   const effectiveCostBeforeUah = Number(effectiveCostBeforeRawUah.toFixed(2));
   const effectiveCostAfterUah = Number(effectiveCostAfterRawUah.toFixed(2));
 
-  const peakKwBefore = Math.max(
-    0,
-    ...baselineResult.hourly.map((h: HourlyLoadPoint) => h.gridLoadKw),
+  const peakKwBefore = Number(
+    (
+      baselineResult.peakGridLoadKw ??
+      Math.max(
+        0,
+        ...baselineResult.hourly.map((h: HourlyLoadPoint) => h.peakGridLoadKw ?? h.gridLoadKw),
+      )
+    ).toFixed(2),
   );
-  const peakKwAfter = Math.max(0, ...hourly.map((h) => h.gridLoadKw));
+  const peakKwAfter = Number(
+    (
+      optimizedResult.peakGridLoadKw ??
+      Math.max(
+        0,
+        ...optimizedResult.hourly.map((h: HourlyLoadPoint) => h.peakGridLoadKw ?? h.gridLoadKw),
+      )
+    ).toFixed(2),
+  );
 
   const horizonDays = input.daysHorizon ?? 30;
   const comparableVolume = baselineResult.unmetMinutes === optimizedResult.unmetMinutes;
