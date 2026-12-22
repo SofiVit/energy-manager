@@ -46,7 +46,7 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
   if (isPgError(err)) {
     switch (err.code) {
       case '23505': // unique_violation
-        if (err.constraint === 'users_email_key') {
+        if (err.constraint === 'idx_users_email_lower') {
           res.status(409).json({ message: 'Користувач з таким email вже існує', code: 'CONFLICT' });
         } else {
           res.status(409).json({ message: 'Такий запис уже існує', code: 'CONFLICT' });

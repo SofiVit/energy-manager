@@ -15,3 +15,4 @@ backend/.env
 .vscode/
 .DS_Store
 *.log
+backup_*.sql
