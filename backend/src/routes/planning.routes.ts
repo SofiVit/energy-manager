@@ -2,6 +2,7 @@ import { Router, type Response } from 'express';
 import { authenticateToken, type AuthRequest } from '../middleware/auth.middleware';
 import { PlanningCalculateSchema } from '../schemas/planning.schemas';
 import { calculatePlanningForUser } from '../services/planning.service';
+import { AppError } from '../utils/errors';
 
 
 export const planningRouter = Router();
@@ -33,6 +34,13 @@ planningRouter.post(
       const result = await calculatePlanningForUser(userId, parsed.data);
       res.status(200).json(result);
     } catch (error) {
+      if (error instanceof AppError) {
+        res.status(error.status).json({
+          error: error.code ?? 'INVALID_PLANNING_PARAMETERS',
+          message: error.message,
+        });
+        return;
+      }
       console.error('[POST /api/planning/calculate] error:', error);
       res.status(500).json({
         error: 'PLANNING_CALCULATION_FAILED',

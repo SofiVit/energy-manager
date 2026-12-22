@@ -57,7 +57,7 @@ describe('API (інтеграційні)', { skip }, () => {
       const { token } = await register('a');
       const dup = await call('POST', '/api/auth/register', { name: 'X', email: email('a').toUpperCase(), password: PASSWORD });
       assert.equal(dup.status, 409);
-      assert.match(dup.body.message, /вже існує/);
+      assert.match(dup.body.message, /(?:вже|уже) існує/);
 
       const bad = await call('POST', '/api/auth/login', { email: email('a'), password: 'wrong-password' });
       assert.equal(bad.status, 401);

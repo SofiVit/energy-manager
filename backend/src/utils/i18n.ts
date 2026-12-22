@@ -137,6 +137,8 @@ export const EN: Record<string, string> = {
     'Registration successful',
   'Такий запис уже існує':
     'This record already exists',
+  'Тариф не може бути від’ємним':
+    'Tariff cannot be negative',
   'Тариф занадто великий':
     'Tariff is too high',
   'Тариф має бути більше 0':

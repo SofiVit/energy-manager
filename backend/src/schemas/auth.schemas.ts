@@ -33,7 +33,7 @@ const tariffType = z.enum(['custom', 'single', 'dual', 'triple'], {
 
 const baseTariffRate = numeric(
   z.number({ error: 'Тариф має бути числом' })
-    .positive('Тариф має бути більше 0')
+    .nonnegative('Тариф не може бути від’ємним')
     .max(9999.99, 'Тариф занадто великий'),
 );
 

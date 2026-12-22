@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
-const tariffRateSchema = z.number().min(0.01).max(100).optional().nullable();
+// The UI and stored preferences both allow an explicit zero-cost tariff.
+const tariffRateSchema = z.number().min(0).max(100).optional().nullable();
 
 export const PlanningStrategySchema = z.enum([
   'cost_minimization',

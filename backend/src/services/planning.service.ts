@@ -13,10 +13,18 @@ import {
 import { generateBaselineSchedule } from '../math/baseline';
 import type { PlanningCalculateInput } from '../schemas/planning.schemas';
 import { hourlyOutageMask } from '../utils/outage';
+import { badRequest } from '../utils/errors';
+
+// Convert the existing outage mask to hours for the scheduler.
+function extractOutageHours(rawSchedule: unknown): number[] {
+  return hourlyOutageMask(rawSchedule)
+    .flatMap((blocked, hour) => blocked ? [hour] : []);
+}
 
 export interface DeviceSlotDto {
   hour: number;
   minutes: number;
+  startMinute?: number;
   powerSourceType: 'grid' | 'battery' | 'unscheduled';
   sourceId: string | null;
 }
@@ -53,6 +61,7 @@ export interface PlanningCalculationResult {
     hourly: Array<{
       hour: number;
       gridLoadKw: number;
+      peakGridLoadKw: number;
       baselineGridLoadKw: number;
       batteryChargeWh: number;
       batteryDischargeWh: number;
@@ -132,14 +141,6 @@ function normalizeTariffMode(v: unknown): 'single' | 'dual' | 'triple' | 'custom
   return 'single';
 }
 
-// The current math engine uses whole-hour slots. When an outage overlaps
-// any minute of an hour, conservatively mark the entire hour unavailable.
-// This does not implement minute-by-minute scheduling.
-function extractOutageHours(rawSchedule: unknown): number[] {
-  return hourlyOutageMask(rawSchedule)
-    .flatMap((blocked, hour) => blocked ? [hour] : []);
-}
-
 export async function calculatePlanningForUser(
   userId: string,
   input: PlanningCalculateInput,
@@ -153,7 +154,8 @@ export async function calculatePlanningForUser(
       [userId],
     ),
     pool.query(
-      `SELECT id, title, type, capacity_wh, max_output_watts, charge_time_minutes
+      `SELECT id, title, type, capacity_wh, max_output_watts, charge_time_minutes,
+               charge_efficiency_percent, discharge_efficiency_percent, min_charge_percent
        FROM power_sources
        WHERE user_id = $1`,
       [userId],
@@ -167,6 +169,7 @@ export async function calculatePlanningForUser(
     ),
   ]);
 
+  const unsupportedGenerators = sourcesRes.rows.filter((s) => s.type === 'generator');
   const userRow = userRes.rows[0] ?? {};
   const outageHours = extractOutageHours(userRow.outage_schedule);
 
@@ -179,6 +182,14 @@ export async function calculatePlanningForUser(
     input.nightTariffUahPerKwh ??
     (userRow.night_tariff == null ? null : Number(userRow.night_tariff));
 
+  // Missing custom rates must not silently fall back to the base tariff.
+  // Zero is a valid explicit free-energy rate (consistent with the frontend).
+  if (tariffMode === 'custom' &&
+      (!Number.isFinite(dayTariffUah) || dayTariffUah === null || dayTariffUah < 0 ||
+       !Number.isFinite(nightTariffUah) || nightTariffUah === null || nightTariffUah < 0)) {
+    throw badRequest('Custom tariff requires both valid day and night rates.', 'INCOMPLETE_CUSTOM_TARIFF');
+  }
+
   const gridLimitKw = input.gridLimitKw ?? Number(userRow.max_power_limit_kw ?? 3.5);
 
   const batteryInputs: BatterySourceInput[] = sourcesRes.rows
@@ -190,6 +201,9 @@ export async function calculatePlanningForUser(
       capacityWh: Number(s.capacity_wh ?? 0),
       maxOutputWatts: Number(s.max_output_watts ?? 0),
       chargeTimeMinutes: s.charge_time_minutes == null ? null : Number(s.charge_time_minutes),
+      chargeEfficiencyPercent: s.charge_efficiency_percent == null ? undefined : Number(s.charge_efficiency_percent),
+      dischargeEfficiencyPercent: s.discharge_efficiency_percent == null ? undefined : Number(s.discharge_efficiency_percent),
+      minChargePercent: s.min_charge_percent == null ? undefined : Number(s.min_charge_percent),
     }));
 
   const initialChargePct =
@@ -198,7 +212,7 @@ export async function calculatePlanningForUser(
   const chargeEfficiency = 0.9;
 
   const baselineBatteries = createBatteryStates(batteryInputs, initialChargePct);
-  const optimizedBatteries = createBatteryStates(batteryInputs, initialChargePct);
+  let optimizedBatteries = createBatteryStates(batteryInputs, initialChargePct);
 
   const tasks: ApplianceTask[] = devicesRes.rows.map((d) => {
     const mode = (d.operating_mode ?? 'flexible') as 'continuous' | 'scheduled' | 'flexible';
@@ -225,7 +239,7 @@ export async function calculatePlanningForUser(
     enableBatteryCharging: false,
   });
 
-  const optimizedResult = generateSmartSchedule(
+  let optimizedResult = generateSmartSchedule(
     tasks,
     gridLimitKw,
     toMathStrategy(input.strategy),
@@ -241,6 +255,40 @@ export async function calculatePlanningForUser(
     },
     true,
   );
+
+  // Cost-minimization is heuristic. Never publish a more expensive *fully
+  // served* schedule than the feasible baseline. Compare effective costs,
+  // including equivalent battery replenishment (not merely grid spend).
+  const rechargeCost = (states: typeof baselineBatteries) =>
+    states.reduce((sum, b) => {
+      const eff = b.chargeEfficiencyPercent == null
+        ? chargeEfficiency
+        : Math.min(1, Math.max(0.5, b.chargeEfficiencyPercent / 100));
+      const deficitWh = Math.max(0, b.initialWh - b.remainingWh);
+      return sum + (deficitWh / 1000 / eff) * Math.max(0, baseRateUah);
+    }, 0);
+
+  if (input.strategy === 'cost_minimization' &&
+      baselineResult.unmetMinutes === 0 &&
+      (optimizedResult.unmetMinutes > 0 ||
+       baselineResult.totalCostRawUah + rechargeCost(baselineBatteries) + 1e-6 <
+       optimizedResult.totalCostRawUah + rechargeCost(optimizedBatteries))) {
+    optimizedResult = {
+      ...baselineResult,
+      warnings: [...baselineResult.warnings, {
+        code: 'COST_FALLBACK_TO_BASELINE',
+        message: 'No lower-cost feasible schedule was found; the baseline schedule is retained.',
+      }],
+    };
+    optimizedBatteries = baselineBatteries.map((b) => ({ ...b }));
+  }
+
+  if (unsupportedGenerators.length > 0) {
+    optimizedResult.warnings.push({
+      code: 'GENERATOR_NOT_MODELED',
+      message: `${unsupportedGenerators.length} generator(s) are not included in energy or cost optimization.`,
+    });
+  }
 
   const deviceById = new Map(devicesRes.rows.map((d) => [String(d.id), d]));
   const scheduledDevices: ScheduledDeviceDto[] = optimizedResult.devices.map((out) => {
@@ -277,6 +325,7 @@ export async function calculatePlanningForUser(
   const hourly = optimizedResult.hourly.map((pt, idx) => ({
     hour: pt.hour,
     gridLoadKw: pt.gridLoadKw,
+    peakGridLoadKw: pt.peakGridLoadKw ?? pt.gridLoadKw,
     baselineGridLoadKw: baselineResult.hourly[idx]?.gridLoadKw ?? pt.gridLoadKw,
     batteryChargeWh: pt.batteryChargeWh,
     batteryDischargeWh: pt.batteryDischargeWh,
@@ -300,29 +349,27 @@ export async function calculatePlanningForUser(
   const batteryChargingGridKwh = Number(
     optimizedBatteries.reduce((sum, b) => sum + b.chargedFromGridWh / 1000, 0).toFixed(4),
   );
+  // Charging losses must not be confused with energy later discharged.
   const chargingLossKwh = Number(
-    optimizedBatteries
-      .reduce((sum, b) => {
-        const storedKwh = Math.max(0, (b.remainingWh - b.initialWh) / 1000);
-        const gridKwh = b.chargedFromGridWh / 1000;
-        return sum + Math.max(0, gridKwh - storedKwh);
-      }, 0)
-      .toFixed(4),
+    optimizedBatteries.reduce((sum, b) => {
+      const eff = b.chargeEfficiencyPercent == null
+        ? chargeEfficiency
+        : Math.min(1, Math.max(0.5, b.chargeEfficiencyPercent / 100));
+      return sum + (b.chargedFromGridWh / 1000) * (1 - eff);
+    }, 0).toFixed(4),
   );
 
   const baselineUnrestoredWh = baselineBatteries.reduce(
     (sum, b) => sum + Math.max(0, b.initialWh - b.remainingWh),
     0,
   );
-  const baselineRechargeCostRawUah =
-    (baselineUnrestoredWh / 1000 / chargeEfficiency) * Math.max(0, baseRateUah);
+  const baselineRechargeCostRawUah = rechargeCost(baselineBatteries);
 
   const optimizedUnrestoredWh = optimizedBatteries.reduce(
     (sum, b) => sum + Math.max(0, b.initialWh - b.remainingWh),
     0,
   );
-  const optimizedRechargeCostRawUah =
-    (optimizedUnrestoredWh / 1000 / chargeEfficiency) * Math.max(0, baseRateUah);
+  const optimizedRechargeCostRawUah = rechargeCost(optimizedBatteries);
 
   const effectiveCostBeforeRawUah = baselineResult.totalCostRawUah + baselineRechargeCostRawUah;
   const effectiveCostAfterRawUah = optimizedResult.totalCostRawUah + optimizedRechargeCostRawUah;
@@ -332,14 +379,32 @@ export async function calculatePlanningForUser(
   const effectiveCostBeforeUah = Number(effectiveCostBeforeRawUah.toFixed(2));
   const effectiveCostAfterUah = Number(effectiveCostAfterRawUah.toFixed(2));
 
-  const peakKwBefore = Math.max(
-    0,
-    ...baselineResult.hourly.map((h: HourlyLoadPoint) => h.gridLoadKw),
+  const peakKwBefore = Number(
+    (
+      baselineResult.peakGridLoadKw ??
+      Math.max(
+        0,
+        ...baselineResult.hourly.map((h: HourlyLoadPoint) => h.peakGridLoadKw ?? h.gridLoadKw),
+      )
+    ).toFixed(2),
   );
-  const peakKwAfter = Math.max(0, ...hourly.map((h) => h.gridLoadKw));
+  const peakKwAfter = Number(
+    (
+      optimizedResult.peakGridLoadKw ??
+      Math.max(
+        0,
+        ...optimizedResult.hourly.map((h: HourlyLoadPoint) => h.peakGridLoadKw ?? h.gridLoadKw),
+      )
+    ).toFixed(2),
+  );
 
   const horizonDays = input.daysHorizon ?? 30;
-  const comparableVolume = baselineResult.unmetMinutes === optimizedResult.unmetMinutes;
+  // Equal unmet totals alone are not comparable (different devices could be
+  // left unserved). Both plans must actually execute every requested minute.
+  const comparableVolume = baselineResult.unmetMinutes === 0 &&
+    optimizedResult.unmetMinutes === 0 &&
+    baselineResult.devices.every((d) => d.unmetMinutes === 0) &&
+    optimizedResult.devices.every((d) => d.unmetMinutes === 0);
   const comparableBatteryReserve = Math.abs(baselineUnrestoredWh - optimizedUnrestoredWh) < 1;
 
   let savings30DaysUah: number | null = null;
@@ -347,10 +412,12 @@ export async function calculatePlanningForUser(
 
   if (!comparableVolume) {
     savingsReason =
-      'Incomplete execution volume between Baseline and Optimized: savings are hidden.';
+      'At least one device is not fully scheduled: savings require complete execution in both plans.';
   } else if (!comparableBatteryReserve) {
     savingsReason =
       'Different remaining battery charge between Baseline and Optimized: savings comparison is invalid.';
+  } else if (unsupportedGenerators.length > 0) {
+    savingsReason = 'Generators are excluded from the model: total savings cannot be verified.';
   } else {
     const rawSavingsHorizon = (effectiveCostBeforeRawUah - effectiveCostAfterRawUah) * horizonDays;
     savings30DaysUah = Number(rawSavingsHorizon.toFixed(2));
@@ -368,7 +435,11 @@ export async function calculatePlanningForUser(
       capacityWh: b.capacityWh,
       maxOutputWatts: b.maxOutputWatts,
       chargeTimeMinutes: b.chargeTimeMinutes,
-      estimatedRuntime: calculateBatteryRuntime(b.capacityWh, totalDevicePowerWatts),
+      estimatedRuntime: calculateBatteryRuntime(
+        Math.max(0, b.capacityWh * (1 - (b.minChargePercent ?? 0) / 100)) *
+          ((b.dischargeEfficiencyPercent ?? 100) / 100),
+        totalDevicePowerWatts,
+      ),
       initialWh: b.initialWh,
       remainingWh: b.remainingWh,
       baselineRemainingWh: baseBat?.remainingWh ?? b.remainingWh,

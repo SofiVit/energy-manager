@@ -6,6 +6,10 @@ export interface BatterySourceInput {
   maxOutputWatts: number;
   chargeTimeMinutes: number | null;
   initialChargePercent?: number;
+  // Optional DB parameters: old callers keep legacy defaults when omitted.
+  chargeEfficiencyPercent?: number;
+  dischargeEfficiencyPercent?: number;
+  minChargePercent?: number;
 }
 
 export interface BatteryRuntimeState {
@@ -22,6 +26,9 @@ export interface BatteryRuntimeState {
   chargingCostRawUah: number;
   chargingCostUah: number;
   assumedInitialCharge: boolean;
+  chargeEfficiencyPercent?: number;
+  dischargeEfficiencyPercent?: number;
+  minChargePercent?: number;
 }
 
 export interface BatteryDischargeRequest {
@@ -43,6 +50,22 @@ export function calculateEnergyKWh(powerWatts: number, durationMinutes: number):
   if (powerWatts <= 0 || durationMinutes <= 0) return 0;
   const energy = (powerWatts * durationMinutes) / 60000;
   return Number(energy.toFixed(4));
+}
+
+// A battery's reserve stays in storage; efficiency converts stored Wh to useful Wh.
+function reserveWh(battery: BatteryRuntimeState): number {
+  const percent = Math.min(90, Math.max(0, battery.minChargePercent ?? 0));
+  return (battery.capacityWh * percent) / 100;
+}
+
+function dischargeEfficiency(battery: BatteryRuntimeState): number {
+  const percent = battery.dischargeEfficiencyPercent ?? 100;
+  return Math.min(1, Math.max(0.5, percent / 100));
+}
+
+function availableOutputWh(battery: BatteryRuntimeState): number {
+  const storedWh = Math.max(0, battery.remainingWh - reserveWh(battery));
+  return storedWh * dischargeEfficiency(battery);
 }
 
 export function calculateBatteryRuntime(
@@ -86,6 +109,9 @@ export function createBatteryStates(
       chargingCostRawUah: 0,
       chargingCostUah: 0,
       assumedInitialCharge: !hasExplicitCharge,
+      chargeEfficiencyPercent: src.chargeEfficiencyPercent,
+      dischargeEfficiencyPercent: src.dischargeEfficiencyPercent,
+      minChargePercent: src.minChargePercent,
     };
   });
 }
@@ -146,7 +172,7 @@ export function dischargeBatteriesForDeviceSlot(
     };
   }
 
-  const totalEligibleWh = eligible.reduce((sum, b) => sum + Math.max(0, b.remainingWh), 0);
+  const totalEligibleWh = eligible.reduce((sum, b) => sum + availableOutputWh(b), 0);
   const maxAffordableMinutes = Math.min(
     req.durationMinutes,
     Math.floor((totalEligibleWh * 60) / req.devicePowerWatts + 1e-6),
@@ -168,19 +194,26 @@ export function dischargeBatteriesForDeviceSlot(
 
   for (const bat of eligible) {
     if (remainingWhToSupply <= 1e-6) break;
-    const takeWh = Math.min(bat.remainingWh, remainingWhToSupply);
-    if (takeWh <= 0) continue;
+    const deliveredWh = Math.min(availableOutputWh(bat), remainingWhToSupply);
+    if (deliveredWh <= 0) continue;
 
-    bat.remainingWh = Number((bat.remainingWh - takeWh).toFixed(2));
-    bat.dischargedWh = Number((bat.dischargedWh + takeWh).toFixed(2));
-    remainingWhToSupply = Number((remainingWhToSupply - takeWh).toFixed(4));
+    const storedWh = deliveredWh / dischargeEfficiency(bat);
+    // Round only the resulting state, never below the mandatory reserve.
+    const oldRemainingWh = bat.remainingWh;
+    bat.remainingWh = Math.max(
+      reserveWh(bat),
+      Number((bat.remainingWh - storedWh).toFixed(2)),
+    );
+    const removedWh = oldRemainingWh - bat.remainingWh;
+    bat.dischargedWh = Number((bat.dischargedWh + removedWh).toFixed(2));
+    remainingWhToSupply = Number((remainingWhToSupply - deliveredWh).toFixed(4));
 
     const prevWatts = usedWattsByBatteryId.get(bat.id) ?? 0;
     usedWattsByBatteryId.set(bat.id, Number((prevWatts + req.devicePowerWatts).toFixed(2)));
 
     allocations.push({
       sourceId: bat.id,
-      wh: Number(takeWh.toFixed(2)),
+      wh: Number(deliveredWh.toFixed(2)),
       watts: req.devicePowerWatts,
     });
   }
@@ -217,16 +250,25 @@ export function dischargeBatteriesForMinutes(
 
   for (const bat of batteries) {
     if (remainingNeed <= 0) break;
-    if (bat.remainingWh <= 0) continue;
+    const availableWh = availableOutputWh(bat);
+    if (availableWh <= 0) continue;
 
-    const maxSlotWh = bat.maxOutputWatts > 0 ? bat.maxOutputWatts : bat.remainingWh;
-    const takeWh = Math.min(bat.remainingWh, maxSlotWh, remainingNeed);
+    // Legacy helper assumes a one-hour slot for its Watt-to-Wh cap.
+    const maxSlotWh = bat.maxOutputWatts > 0 ? bat.maxOutputWatts : availableWh;
+    const deliveredWh = Math.min(availableWh, maxSlotWh, remainingNeed);
 
-    if (takeWh > 0) {
-      bat.remainingWh = Number((bat.remainingWh - takeWh).toFixed(2));
-      bat.dischargedWh = Number((bat.dischargedWh + takeWh).toFixed(2));
-      remainingNeed = Number((remainingNeed - takeWh).toFixed(2));
-      allocations.push({ sourceId: bat.id, wh: takeWh });
+    if (deliveredWh > 0) {
+      const oldRemainingWh = bat.remainingWh;
+      const storedWh = deliveredWh / dischargeEfficiency(bat);
+      bat.remainingWh = Math.max(
+        reserveWh(bat),
+        Number((bat.remainingWh - storedWh).toFixed(2)),
+      );
+      bat.dischargedWh = Number(
+        (bat.dischargedWh + oldRemainingWh - bat.remainingWh).toFixed(2),
+      );
+      remainingNeed = Number((remainingNeed - deliveredWh).toFixed(2));
+      allocations.push({ sourceId: bat.id, wh: Number(deliveredWh.toFixed(2)) });
     }
   }
 
@@ -249,7 +291,7 @@ export function chargeBatteriesFromGrid(
   totalChargingCostRawUah: number;
   allocations: Array<{ sourceId: string; chargeWh: number; gridDrawKw: number }>;
 } {
-  const eff = Math.min(1, Math.max(0.1, efficiency));
+  const defaultEff = Math.min(1, Math.max(0.1, efficiency));
   let budgetKw = Math.max(0, availableGridKw);
   let totalChargeWh = 0;
   let totalGridDrawKw = 0;
@@ -260,6 +302,10 @@ export function chargeBatteriesFromGrid(
     if (budgetKw <= 0.001) break;
     const deficitWh = Math.max(0, bat.capacityWh - bat.remainingWh);
     if (deficitWh <= 0) continue;
+
+    const eff = bat.chargeEfficiencyPercent == null
+      ? defaultEff
+      : Math.min(1, Math.max(0.5, bat.chargeEfficiencyPercent / 100));
 
     const chargeMinutes =
       bat.chargeTimeMinutes && bat.chargeTimeMinutes > 0 ? bat.chargeTimeMinutes : 240;

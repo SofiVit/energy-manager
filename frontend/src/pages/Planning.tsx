@@ -954,11 +954,18 @@ export default function Planning() {
   const serverResponse = backendSnapshot?.key === backendRequestKey
     ? backendSnapshot.response : null;
 
+  const financialScheduleComplete = serverResponse !== null &&
+    serverResponse.schedule.unmetMinutes === 0 &&
+    !serverResponse.optimization.reason?.startsWith('At least one device');
+
   const serverOptimization: OptimizationMetrics = serverResponse ? {
     beforeLoad: serverResponse.schedule.hourly.map(hour => hour.baselineGridLoadKw),
     afterLoad: serverResponse.schedule.hourly.map(hour => hour.gridLoadKw),
-    costBefore: serverResponse.optimization.effectiveCostBeforeUah,
-    costAfter: serverResponse.optimization.effectiveCostAfterUah,
+    // A partially unserved plan is not a valid quote for complete usage.
+    costBefore: financialScheduleComplete
+      ? serverResponse.optimization.effectiveCostBeforeUah : null,
+    costAfter: financialScheduleComplete
+      ? serverResponse.optimization.effectiveCostAfterUah : null,
     peakBefore: serverResponse.optimization.peakKwBefore,
     peakAfter: serverResponse.optimization.peakKwAfter,
     savings30Days: serverResponse.optimization.savings30DaysUah,

@@ -160,8 +160,109 @@ test('baseline vs strategies: no tariff optimization and strategy comparison', (
   assert.equal(baseline.unmetMinutes, 0);
   assert.ok(costMin.totalCostRawUah <= baseline.totalCostRawUah);
 
-  const peakBaseline = Math.max(...baseline.hourly.map((h) => h.gridLoadKw));
-  const peakReduced = Math.max(...peakRed.hourly.map((h) => h.gridLoadKw));
+  const peakBaseline = Math.max(...baseline.hourly.map((h) => h.peakGridLoadKw ?? h.gridLoadKw));
+  const peakReduced = Math.max(...peakRed.hourly.map((h) => h.peakGridLoadKw ?? h.gridLoadKw));
   assert.ok(peakReduced <= peakBaseline);
   assert.ok(balanced.hourly.length === 24);
+});
+
+test('power limit: 3000W + 150W (60m) + 1600W (10m) must never exceed 3500W instantaneously', () => {
+  const result = generateSmartSchedule(
+    [
+      {
+        id: 'ev',
+        title: 'EV Charger',
+        powerWatts: 3000,
+        durationMinutes: 60,
+        operatingMode: 'continuous',
+        fixedHours: [2],
+        priority: 3,
+      },
+      {
+        id: 'fridge',
+        title: 'Refrigerator',
+        powerWatts: 150,
+        durationMinutes: 60,
+        operatingMode: 'continuous',
+        fixedHours: [2],
+        priority: 5,
+      },
+      {
+        id: 'dishwasher',
+        title: 'Dishwasher',
+        powerWatts: 1600,
+        durationMinutes: 10,
+        operatingMode: 'flexible',
+        priority: 2,
+      },
+    ],
+    3.5,
+    'cost_minimization',
+    { tariffType: 'single', baseRateUah: 4.32 },
+  );
+
+  assert.ok((result.peakGridLoadKw ?? 0) <= 3.5 + 1e-6);
+  assert.ok(result.hourly.every((h) => (h.peakGridLoadKw ?? h.gridLoadKw) <= 3.5 + 1e-6));
+  assert.equal(result.hourly.find((h) => h.hour === 2)!.activeDevices.includes('Dishwasher'), false);
+});
+
+test('sequential partial-hour devices: two 1500W x 30m fit inside one hour at 1.5 kW limit', () => {
+  const result = generateSmartSchedule(
+    [
+      {
+        id: 'd1',
+        title: 'Device 1',
+        powerWatts: 1500,
+        durationMinutes: 30,
+        operatingMode: 'flexible',
+        priority: 3,
+      },
+      {
+        id: 'd2',
+        title: 'Device 2',
+        powerWatts: 1500,
+        durationMinutes: 30,
+        operatingMode: 'flexible',
+        priority: 3,
+      },
+    ],
+    1.5,
+    'balanced_load',
+    { tariffType: 'single', baseRateUah: 4.32 },
+  );
+
+  assert.equal(result.unmetMinutes, 0);
+  assert.ok((result.peakGridLoadKw ?? 0) <= 1.5 + 1e-6);
+});
+
+test('priority sorting: high (5) gets power before low (1) under 3 kW limit', () => {
+  const result = generateSmartSchedule(
+    [
+      {
+        id: 'low-dev',
+        title: 'Low Priority Heater',
+        powerWatts: 2000,
+        durationMinutes: 1440,
+        operatingMode: 'continuous',
+        priority: 1,
+      },
+      {
+        id: 'high-dev',
+        title: 'High Priority Fridge',
+        powerWatts: 2000,
+        durationMinutes: 1440,
+        operatingMode: 'continuous',
+        priority: 5,
+      },
+    ],
+    3.0,
+    'balanced_load',
+    { tariffType: 'single', baseRateUah: 4.32 },
+  );
+
+  const high = result.devices.find((d) => d.id === 'high-dev')!;
+  const low = result.devices.find((d) => d.id === 'low-dev')!;
+
+  assert.equal(high.unmetMinutes, 0);
+  assert.equal(low.unmetMinutes, 1440);
 });

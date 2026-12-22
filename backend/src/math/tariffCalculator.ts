@@ -40,10 +40,10 @@ export function getTariffRateForHour(input: Omit<TariffCalculationInput, 'energy
   const isNight = isNightHour(h, nightStartHour, nightEndHour);
 
   if (tariffType === 'custom') {
-    if (isNight && typeof nightRateUah === 'number' && nightRateUah > 0) {
+    if (isNight && typeof nightRateUah === 'number' && Number.isFinite(nightRateUah) && nightRateUah >= 0) {
       return nightRateUah;
     }
-    if (!isNight && typeof dayRateUah === 'number' && dayRateUah > 0) {
+    if (!isNight && typeof dayRateUah === 'number' && Number.isFinite(dayRateUah) && dayRateUah >= 0) {
       return dayRateUah;
     }
     return Math.max(0, baseRateUah);
