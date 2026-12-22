@@ -14,4 +14,7 @@ backend/.env
 
 .vscode/
 .DS_Store
-*.log
+*.log*.dump
+*.bak
+*.zip
+*.backup.txt
